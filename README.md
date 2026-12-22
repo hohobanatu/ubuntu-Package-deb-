@@ -1,6 +1,6 @@
 # Ubuntu Deb Builder
 
-Ubuntu Deb Builder’s primary interface is a TypeScript MCP tool server for scaffolding, building, linting, validating, installing, and purging Ubuntu `.deb` packages. The stdio server can be used directly by any MCP-compatible client. The VS Code extension is an optional convenience client with a progress panel and confirmation dialogs.
+Ubuntu Deb Builder’s primary interface is a TypeScript MCP tool server for scaffolding, building, validating, installing, and removing packages. It supports Ubuntu `.deb` packages, Android 13+ APKs, portable Windows EXE apps under Wine, macOS app bundles on macOS hosts, Ubuntu scripts, and desktop launchers/icons. The stdio server can be used directly by any MCP-compatible client. The VS Code extension is an optional convenience client with a progress panel, router-aware chat, and confirmation dialogs.
 
 ## Prerequisites
 
@@ -9,6 +9,12 @@ Ubuntu Deb Builder’s primary interface is a TypeScript MCP tool server for sca
 - `dh-make`, `debhelper`, `devscripts`, `lintian`, `piuparts`, and `autopkgtest`
 - `dpkg-dev`, `build-essential`, and `sudo` for privileged operations
 - `debootstrap` only when creating a piuparts base tarball
+
+Optional platform toolchains:
+
+- Android: JDK, Gradle or a Gradle wrapper, Android SDK build-tools (`aapt2`), and Android platform-tools (`adb`). Device installation requires Android 13 (SDK 33) or newer.
+- Windows/Wine: `gcc-mingw-w64-x86-64` and Wine. The portable flow supports C/EXE deployment; arbitrary MSI installers require a Windows VM or another installer host.
+- macOS: run `build_macos_app`, `install_macos_app`, and `uninstall_macos_app` on macOS 13+ with Swift or Xcode. Ubuntu can scaffold and inspect bundles but cannot produce or install native macOS binaries.
 
 Install the Ubuntu tools:
 
@@ -76,13 +82,24 @@ The eight core tools are:
 | `piuparts_validate` | Run piuparts after confirmation and parse its result markers. |
 | `diagnose_failure` | Convert logs into `rootCause`, `suggestedFix`, and `nextActions`. |
 
-Two orchestration helpers are also exposed:
+Orchestration and platform helpers are also exposed:
 
-- `request_elevation` issues a single-use, five-minute token bound to the operation, target, workspace, and piuparts base tarball when applicable.
-- `validate_package` runs the ordered validation gates and stops with a structured diagnosis on failure.
+- `route_package_task` analyzes a task without executing it and returns the platform, ordered tool flow, confirmation requirements, prerequisites, and success message.
+- `request_elevation` issues a single-use, five-minute token bound to the operation, target, workspace, platform context, and piuparts base tarball when applicable.
+- `validate_package` runs the ordered Debian validation gates and stops with a structured diagnosis on failure.
 - `audit_log` returns bounded execution metadata without arguments, tokens, environment variables, or log contents.
 
-Every tool has a JSON input schema and output schema in `src/shared/schemas.ts`. Failures use this contract:
+Android tools are `scaffold_android_project`, `build_apk`, `inspect_apk`, `install_apk`, and `uninstall_apk`. Windows tools are `scaffold_windows_project`, `build_windows_executable`, `run_windows_executable`, `install_windows_app`, and `uninstall_windows_app`. macOS tools are `scaffold_macos_project`, `build_macos_app`, `inspect_macos_app`, `install_macos_app`, and `uninstall_macos_app`. Ubuntu integration tools are `install_ubuntu_script`, `uninstall_ubuntu_script`, `install_desktop_entry`, and `uninstall_desktop_entry`.
+
+Example router call:
+
+```text
+route_package_task({"task": "build and install an Android APK"})
+```
+
+The response is a plan, not a command execution. For example, an Android full flow selects project scaffolding, Gradle build, APK inspection, elevation, and confirmed `adb` installation. Windows portable installation creates files only below the configured workspace, including a Wine prefix deployment, launcher, and icon. Ubuntu script and desktop tools use fixed system destinations (`/usr/local/bin`, `/usr/share/applications`, and `/usr/share/icons/hicolor`) only after explicit confirmation. macOS installation is restricted to `/Applications` on macOS.
+
+Every tool has a JSON input schema and output schema in `src/shared/schemas.ts` and `src/shared/platformSchemas.ts`. Failures use this contract:
 
 ```json
 {
@@ -107,8 +124,11 @@ Every tool has a JSON input schema and output schema in `src/shared/schemas.ts`.
 - Builds request reproducible output, derive `SOURCE_DATE_EPOCH` from the changelog, and return SHA-256 hashes for produced artifacts.
 - Child processes receive a filtered environment that excludes credential-like keys. `audit_log` exposes bounded execution metadata without arguments or secrets.
 - `run_autopkgtest` and `validate_package` accept `runner: "direct" | "autopkgtest"`; direct execution remains the default. The real runner also accepts `virtServer`, defaulting to `null`.
+- Platform install/remove/run operations require bound confirmation tokens even when they do not use `sudo` (`adb` and Wine execution included). Tokens also bind platform context such as the Wine prefix or fixed destination.
+- Android and Wine progress is emitted as monotonic structured stages because those tools do not emit APT `pmstatus` lines. Every successful install/remove flow ends with a structured success message and 100% progress.
+- Native macOS compilation and installation are never simulated on Ubuntu. The router and tool errors direct the LLM to a macOS 13+ runner.
 
-The validation gates are static inspection, build artifact production, lintian, piuparts, autopkgtest, and an optional confirmed install/purge smoke test. Lintian runs after the build because it consumes the generated `.changes` file.
+The Debian validation gates are static inspection, build artifact production, lintian, piuparts, autopkgtest, and an optional confirmed install/purge smoke test. Lintian runs after the build because it consumes the generated `.changes` file.
 
 See [the enhancement audit and upgrade roadmap](docs/ENHANCEMENTS.md) for prioritized improvements, compatibility notes, and references.
 
@@ -189,7 +209,7 @@ npm run test:mcp
 npm run test:integration
 ```
 
-Unit tests cover schemas, error contracts, path safety, token lifecycle, parsers, diagnostics, scaffolding, autopkgtest contracts, and mocked privileged progress.
+Unit tests cover schemas, error contracts, path safety, token lifecycle, parsers, diagnostics, scaffolding, autopkgtest contracts, mocked privileged progress, task routing, and fake Android/Windows/macOS/Ubuntu toolchains. Fake toolchain tests do not claim that a real Android device, Wine installation, or macOS host was exercised.
 
 Integration tests build the example package and run lintian and autopkgtest. Set `RUN_DEBIAN_INTEGRATION=1` to enable them. Set `RUN_ROOT_INTEGRATION=1` for the real install/purge test and `PIUPARTS_BASETGZ=/path/to/base.tgz` for piuparts.
 

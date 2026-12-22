@@ -327,6 +327,19 @@ async function cancelActive(): Promise<void> {
 }
 
 async function handleChat(message: string, inputs: Record<string, unknown>): Promise<void> {
+  const routeOutcome = await callTool('route_package_task', { task: message }, false);
+  if (routeOutcome.isError) {
+    post({ type: 'log', severity: 'error', text: JSON.stringify(sanitizeForUi(routeOutcome.value), null, 2) });
+    return;
+  }
+  if (routeOutcome.value.flowType !== 'deb') {
+    post({
+      type: 'log',
+      severity: 'info',
+      text: `Router selected ${String(routeOutcome.value.platform)} / ${String(routeOutcome.value.flowType)}. Use the MCP tools in the returned plan for this platform; the Ubuntu Deb Builder form only executes Debian flows.`
+    });
+    return;
+  }
   const normalized = message.toLowerCase();
   if (normalized.includes('scaffold')) {
     await runAction('scaffold', inputs);

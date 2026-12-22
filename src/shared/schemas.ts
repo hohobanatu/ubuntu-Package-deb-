@@ -1,4 +1,5 @@
 import type { ErrorContract } from './types.js';
+import { platformToolDefinitions } from './platformSchemas.js';
 
 export interface ToolDefinition {
   name: string;
@@ -317,9 +318,10 @@ export const toolDefinitions: ToolDefinition[] = [
       type: 'object',
       required: ['operation', 'target'],
       properties: {
-        operation: { type: 'string', enum: ['install', 'uninstall', 'piuparts'] },
+        operation: { type: 'string', enum: ['install', 'uninstall', 'piuparts', 'install_apk', 'uninstall_apk', 'run_windows', 'install_windows', 'uninstall_windows', 'install_macos', 'uninstall_macos', 'install_script', 'uninstall_script', 'install_desktop', 'uninstall_desktop'] },
         target: { type: 'string', minLength: 1 },
         basetgz: { type: 'string' },
+        context: { type: 'object', additionalProperties: { type: 'string' } },
         reason: { type: 'string' }
       },
       additionalProperties: false
@@ -370,7 +372,8 @@ export const toolDefinitions: ToolDefinition[] = [
       },
       additionalProperties: true
     })
-  }
+  },
+  ...platformToolDefinitions
 ];
 
 export const toolDefinitionByName = new Map(toolDefinitions.map((definition) => [definition.name, definition]));

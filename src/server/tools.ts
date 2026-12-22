@@ -5,7 +5,8 @@ import type { CommandResult, ErrorContract, GateResult, ProgressEvent, ToolConte
 import type { AuditLog } from './audit.js';
 import { diagnoseFailure } from './diagnostics.js';
 import { inspectDebianSource, requireValidDebianSource } from './debian.js';
-import { elevationCommand, ElevationManager, type ElevationOperation } from './elevation.js';
+import { elevationCommand, ElevationManager, type ElevationContext, type ElevationOperation } from './elevation.js';
+import { isPlatformElevationOperation, requestPlatformElevation } from './platformElevation.js';
 import {
   createProgressCollector,
   parseDpkgProgress,
@@ -71,6 +72,7 @@ export interface ElevationInput {
   operation: ElevationOperation;
   target: string;
   basetgz?: string;
+  context?: ElevationContext;
   reason?: string;
 }
 
@@ -568,6 +570,9 @@ export async function piupartsValidate(input: PiupartsInput, context: ToolContex
 }
 
 export async function requestElevation(input: ElevationInput, context: ToolContext, services: ToolServices): Promise<Record<string, unknown>> {
+  if (isPlatformElevationOperation(input.operation)) {
+    return requestPlatformElevation({ operation: input.operation, target: input.target, context: input.context }, context.workspaceRoot, services.elevation);
+  }
   let target = input.target;
   let basetgz: string | undefined;
   if (input.operation === 'uninstall') {

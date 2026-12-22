@@ -19,7 +19,7 @@ export interface ProgressEvent {
   stage: string;
   message: string;
   packageName?: string;
-  source: 'apt' | 'dpkg' | 'system';
+  source: 'apt' | 'dpkg' | 'system' | 'adb' | 'wine';
 }
 
 export interface ToolContext {
