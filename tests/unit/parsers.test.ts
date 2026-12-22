@@ -53,5 +53,7 @@ describe('lintian and piuparts parsing', () => {
     expect(parsePiupartsResult('Installation OK', 0)).toBe(true);
     expect(parsePiupartsResult('FAIL: leftover files', 0)).toBe(false);
     expect(parsePiupartsResult('Installation OK', 1)).toBe(false);
+    expect(parsePiupartsResult('ERROR: WARN: Broken symlinks\nINFO: PASS: All tests', 0)).toBe(true);
+    expect(parsePiupartsResult('ERROR: WARN: Broken symlinks\nFAIL: All tests', 0)).toBe(false);
   });
 });

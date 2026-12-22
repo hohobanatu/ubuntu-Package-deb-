@@ -88,6 +88,12 @@ export function parsePiupartsResult(output: string, exitCode: number | null): bo
   if (exitCode !== 0) {
     return false;
   }
+  if (/FAIL:\s*All tests/i.test(output)) {
+    return false;
+  }
+  if (/PASS:\s*All tests/i.test(output)) {
+    return true;
+  }
   if (/\bFAIL(?:ED|URE)?\b|\bERROR\b/i.test(output)) {
     return false;
   }
