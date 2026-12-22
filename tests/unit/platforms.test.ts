@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { installApk, inspectApk, scaffoldAndroidProject, uninstallApk } from '../../src/server/android.js';
+import { buildApk, installApk, inspectApk, scaffoldAndroidProject, uninstallApk } from '../../src/server/android.js';
 import { ElevationManager } from '../../src/server/elevation.js';
 import { buildMacosApp, inspectMacosApp, scaffoldMacosProject } from '../../src/server/macos.js';
 import { requestPlatformElevation } from '../../src/server/platformElevation.js';
@@ -68,6 +68,23 @@ describe('Android platform adapter', () => {
     const removed = await uninstallApk({ packageName: 'com.example.hello', confirmToken: removeToken.confirmationToken }, context, { elevation });
     expect(removed.removed).toBe(true);
     expect((removed.progressEvents as ProgressEvent[]).at(-1)).toMatchObject({ percent: 100, stage: 'Removed' });
+  });
+
+  it('returns only a newly produced APK', async () => {
+    await fs.mkdir(path.join(workspace, 'android'), { recursive: true });
+    await fs.writeFile(path.join(workspace, 'android', 'build.gradle'), 'plugins {}\n');
+    await executable('gradle', `#!/bin/sh\nmkdir -p app/build/outputs/apk/debug\nprintf 'new apk' > app/build/outputs/apk/debug/app-debug.apk\n`);
+    const result = await buildApk({ projectDir: 'android', outputDir: 'dist' }, context);
+    expect(result.apkPath).toBe(path.join(workspace, 'dist', 'app-debug.apk'));
+    expect(await fs.readFile(result.apkPath as string, 'utf8')).toBe('new apk');
+  });
+
+  it('rejects a stale APK when Gradle produces no new output', async () => {
+    await fs.mkdir(path.join(workspace, 'android'), { recursive: true });
+    await fs.writeFile(path.join(workspace, 'android', 'build.gradle'), 'plugins {}\n');
+    await fs.writeFile(path.join(workspace, 'android', 'old.apk'), 'old apk');
+    await executable('gradle', '#!/bin/sh\nexit 0\n');
+    await expect(buildApk({ projectDir: 'android', outputDir: 'dist' }, context)).rejects.toThrow(/no new or updated APK/);
   });
 
   it('rejects a token issued for a different APK', async () => {

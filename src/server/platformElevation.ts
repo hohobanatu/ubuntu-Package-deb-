@@ -171,7 +171,7 @@ export async function preparePlatformElevation(
         });
       }
       const content = await fs.readFile(target, 'utf8');
-      if (!/^\[Desktop Entry\]$/m.test(content) || !/^Type=Application$/m.test(content) || !/^Exec=/m.test(content)) {
+      if (!/^\[Desktop Entry\]$/m.test(content) || !/^Type=Application$/m.test(content) || !/^Name=.+$/m.test(content) || !/^Exec=.+$/m.test(content)) {
         throw failure('.desktop launcher is missing required desktop-entry fields.', {
           logExcerpt: content.slice(0, 1000),
           suggestedFix: 'Add [Desktop Entry], Type=Application, Name, and Exec fields.',

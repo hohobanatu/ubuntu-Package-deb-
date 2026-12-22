@@ -64,16 +64,34 @@ export function runCommand(
     let timedOut = false;
     let cancelled = false;
     let settled = false;
+    let killTimer: NodeJS.Timeout | undefined;
     const stdoutCarry = { value: '' };
     const stderrCarry = { value: '' };
     const timeoutMs = options.timeoutMs ?? 10 * 60 * 1000;
+    const terminate = (): void => {
+      if (settled) {
+        return;
+      }
+      child.kill('SIGTERM');
+      if (killTimer) {
+        clearTimeout(killTimer);
+      }
+      killTimer = setTimeout(() => {
+        if (!settled) {
+          child.kill('SIGKILL');
+        }
+      }, 2000);
+    };
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGTERM');
+      terminate();
     }, timeoutMs);
     const abort = (): void => {
+      if (settled) {
+        return;
+      }
       cancelled = true;
-      child.kill('SIGTERM');
+      terminate();
     };
     options.signal?.addEventListener('abort', abort, { once: true });
     if (options.signal?.aborted) {
@@ -96,6 +114,9 @@ export function runCommand(
       }
       settled = true;
       clearTimeout(timer);
+      if (killTimer) {
+        clearTimeout(killTimer);
+      }
       options.signal?.removeEventListener('abort', abort);
       reject(failure(`Unable to execute ${command}: ${error.message}`, {
         logExcerpt: error.message,
@@ -109,6 +130,9 @@ export function runCommand(
       }
       settled = true;
       clearTimeout(timer);
+      if (killTimer) {
+        clearTimeout(killTimer);
+      }
       options.signal?.removeEventListener('abort', abort);
       if (stdoutCarry.value && options.onStdoutLine) {
         options.onStdoutLine(stdoutCarry.value);

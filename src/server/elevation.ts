@@ -103,6 +103,13 @@ export class ElevationManager {
   }
 }
 
+function shellQuote(value: string): string {
+  if (/^[A-Za-z0-9_./:+,@%=-]+$/.test(value)) {
+    return value;
+  }
+  return `'${value.replace(/'/g, `'\"'\"'`)}'`;
+}
+
 export function elevationCommand(
   operation: ElevationOperation,
   target: string,
@@ -110,43 +117,46 @@ export function elevationCommand(
   context: ElevationContext = {}
 ): string {
   if (operation === 'install') {
-    return `sudo -n apt-get install -y -o APT::Status-Fd=2 ${target}`;
+    return `sudo -n apt-get install -y -o APT::Status-Fd=2 ${shellQuote(target)}`;
   }
   if (operation === 'uninstall') {
-    return `sudo -n apt-get purge -y ${target}`;
+    return `sudo -n apt-get purge -y ${shellQuote(target)}`;
   }
   if (operation === 'piuparts') {
-    return `sudo -n piuparts --log-level info --keep-sources-list --basetgz ${basetgz ?? '<basetgz>'} ${target}`;
+    return `sudo -n piuparts --log-level info --keep-sources-list --basetgz ${shellQuote(basetgz ?? '<basetgz>')} ${shellQuote(target)}`;
   }
   if (operation === 'install_apk') {
-    return `adb install -r ${target}`;
+    return `adb install -r ${shellQuote(target)}`;
   }
   if (operation === 'uninstall_apk') {
-    return `adb uninstall ${target}`;
+    return `adb uninstall ${shellQuote(target)}`;
   }
   if (operation === 'run_windows') {
-    return `WINEPREFIX=${context.winePrefix ?? '<winePrefix>'} wine ${target}`;
+    return `WINEPREFIX=${shellQuote(context.winePrefix ?? '<winePrefix>')} wine ${shellQuote(target)}`;
   }
   if (operation === 'install_windows') {
-    return `Deploy portable EXE ${target} into ${context.winePrefix ?? '<winePrefix>'}`;
+    return `Deploy portable EXE ${shellQuote(target)} into ${shellQuote(context.winePrefix ?? '<winePrefix>')}`;
   }
   if (operation === 'uninstall_windows') {
-    return `Remove portable Windows app ${target} from ${context.winePrefix ?? '<winePrefix>'}`;
+    return `Remove portable Windows app ${shellQuote(target)} from ${shellQuote(context.winePrefix ?? '<winePrefix>')}`;
   }
   if (operation === 'install_macos') {
-    return `sudo -n cp -R ${target} ${context.destination ?? '/Applications/<app>.app'}`;
+    return `sudo -n cp -R ${shellQuote(target)} ${shellQuote(context.destination ?? '/Applications/<app>.app')}`;
   }
   if (operation === 'uninstall_macos') {
-    return `sudo -n rm -rf -- ${context.destination ?? '/Applications/<app>.app'}`;
+    return `sudo -n rm -R -- ${shellQuote(context.destination ?? '/Applications/<app>.app')}`;
   }
   if (operation === 'install_script') {
-    return `sudo -n install -m 0755 ${target} ${context.destination ?? '/usr/local/bin/<script>'}`;
+    return `sudo -n install -m 0755 ${shellQuote(target)} ${shellQuote(context.destination ?? '/usr/local/bin/<script>')}`;
   }
   if (operation === 'uninstall_script') {
-    return `sudo -n rm -f -- ${context.destination ?? '/usr/local/bin/<script>'}`;
+    return `sudo -n rm -f -- ${shellQuote(context.destination ?? '/usr/local/bin/<script>')}`;
   }
   if (operation === 'install_desktop') {
-    return `sudo -n install -D -m 0644 ${target} ${context.destination ?? '/usr/share/applications/<launcher>.desktop'}`;
+    return `sudo -n install -D -m 0644 ${shellQuote(target)} ${shellQuote(context.destination ?? '/usr/share/applications/<launcher>.desktop')}`;
   }
-  return `sudo -n rm -f -- ${context.destination ?? '/usr/share/applications/<launcher>.desktop'}`;
+  if (operation === 'uninstall_desktop') {
+    return `sudo -n rm -f -- ${shellQuote(context.destination ?? '/usr/share/applications/<launcher>.desktop')}`;
+  }
+  throw failure(`Unsupported elevation operation: ${operation}`);
 }

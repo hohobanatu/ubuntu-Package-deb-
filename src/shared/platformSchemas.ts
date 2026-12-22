@@ -1,4 +1,4 @@
-import type { ToolDefinition } from './schemas.js';
+import type { ToolDefinition } from './types.js';
 
 const pathProperty = { type: 'string', minLength: 1 };
 const tokenProperty = { type: 'string', minLength: 16 };

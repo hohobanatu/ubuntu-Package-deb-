@@ -30,6 +30,13 @@ export interface ToolContext {
   emitProgress?: (event: ProgressEvent) => Promise<void> | void;
 }
 
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  outputSchema: Record<string, unknown>;
+}
+
 export interface CommandResult {
   command: string;
   args: string[];

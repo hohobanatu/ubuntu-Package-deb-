@@ -17,6 +17,16 @@ describe('secret-safe execution', () => {
     expect(environment.GH_TOKEN).toBeUndefined();
   });
 
+  it('escalates a timeout when a child ignores SIGTERM', async () => {
+    const result = await runCommand(
+      process.execPath,
+      ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'],
+      { cwd: process.cwd(), timeoutMs: 500 }
+    );
+    expect(result.timedOut).toBe(true);
+    expect(result.cancelled).toBe(false);
+  }, 10000);
+
   it('does not pass sensitive values to child processes', async () => {
     const result = await runCommand(
       process.execPath,

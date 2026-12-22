@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { artifactHashes, sha256File, sourceDateEpochFromChangelog } from '../../src/server/integrity.js';
+import { artifactHashes, readChangesArtifacts, sha256File, sourceDateEpochFromChangelog } from '../../src/server/integrity.js';
 
 let workspace = '';
 
@@ -22,6 +22,16 @@ describe('artifact integrity', () => {
     await expect(artifactHashes({ deb: file, changes: undefined })).resolves.toEqual({
       deb: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
     });
+  });
+
+  it('reads artifact paths and hashes from a changes manifest', async () => {
+    const debPath = path.join(workspace, 'hello.deb');
+    await fs.writeFile(debPath, 'abc');
+    const changesPath = path.join(workspace, 'hello.changes');
+    await fs.writeFile(changesPath, `Format: 1.8\nChecksums-Sha256:\n ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad 3 hello.deb\nFiles:\n md5 3 misc optional hello.deb\n`);
+    const listed = await readChangesArtifacts(changesPath);
+    expect(listed.debPath).toBe(debPath);
+    expect(listed.files).toEqual([{ path: debPath, sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' }]);
   });
 
   it('derives SOURCE_DATE_EPOCH from the changelog', async () => {

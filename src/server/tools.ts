@@ -15,7 +15,8 @@ import {
   parsePiupartsResult,
   stageForAction
 } from './parsers.js';
-import { artifactHashes, sourceDateEpochFromChangelog } from './integrity.js';
+import { snapshotDirectory } from './artifacts.js';
+import { artifactHashes, readChangesArtifacts, sourceDateEpochFromChangelog } from './integrity.js';
 import { assertFile, ensureDirectory, latestFileWithExtension, resolveWorkspacePath } from './paths.js';
 import { commandExcerpt, commandWithNetworkIsolation, runCommand } from './process.js';
 
@@ -222,9 +223,12 @@ export async function scaffoldDebianPackage(input: ScaffoldInput, context: ToolC
 export async function buildDeb(input: BuildInput, context: ToolContext): Promise<Record<string, unknown>> {
   const sourceDir = resolveWorkspacePath(context.workspaceRoot, input.sourceDir);
   const outputDir = resolveWorkspacePath(context.workspaceRoot, input.outputDir);
+  const parentDir = path.dirname(sourceDir);
   await assertFile(path.join(sourceDir, 'debian', 'control'), 'debian/control');
   await ensureDirectory(outputDir);
   const staticInspection = await requireValidDebianSource(sourceDir);
+  const parentSnapshot = await snapshotDirectory(parentDir);
+  const outputSnapshot = await snapshotDirectory(outputDir);
   const allowNetwork = input.allowNetwork ?? context.allowNetwork;
   const isolated = await commandWithNetworkIsolation('dpkg-buildpackage', ['-us', '-uc', '-b'], allowNetwork, sourceDir);
   const sourceDateEpoch = await sourceDateEpochFromChangelog(sourceDir);
@@ -250,16 +254,48 @@ export async function buildDeb(input: BuildInput, context: ToolContext): Promise
     });
   }
 
-  const parentDir = path.dirname(sourceDir);
-  let debPath = (await latestFileWithExtension(parentDir, '.deb')) ?? (await latestFileWithExtension(outputDir, '.deb'));
-  let changesPath = (await latestFileWithExtension(parentDir, '.changes')) ?? (await latestFileWithExtension(outputDir, '.changes'));
-  let buildinfoPath = (await latestFileWithExtension(parentDir, '.buildinfo')) ?? (await latestFileWithExtension(outputDir, '.buildinfo'));
-  if (!debPath || !changesPath) {
-    throw failure('Build completed but no .deb or .changes file was produced.', {
+  let changesPath = (await latestFileWithExtension(parentDir, '.changes', parentSnapshot)) ?? (await latestFileWithExtension(outputDir, '.changes', outputSnapshot));
+  if (!changesPath) {
+    throw failure('Build completed but no new or updated .changes file was produced.', {
+      logExcerpt: log,
+      suggestedFix: 'Check debian/rules and remove stale build outputs before retrying.',
+      nextActions: ['Inspect the build log', 'Clean stale artifacts', 'Retry build_deb']
+    });
+  }
+  const listed = await readChangesArtifacts(changesPath);
+  const hasManifest = listed.files.length > 0;
+  let debPath = hasManifest
+    ? listed.debPath
+    : (await latestFileWithExtension(parentDir, '.deb', parentSnapshot)) ?? (await latestFileWithExtension(outputDir, '.deb', outputSnapshot));
+  let buildinfoPath = hasManifest
+    ? listed.buildinfoPath
+    : (await latestFileWithExtension(parentDir, '.buildinfo', parentSnapshot)) ?? (await latestFileWithExtension(outputDir, '.buildinfo', outputSnapshot));
+  if (!debPath) {
+    throw failure('Build completed but no .deb file was produced.', {
       logExcerpt: log,
       suggestedFix: 'Check debian/rules and the package build output.',
       nextActions: ['Inspect the build log', 'Correct debian/rules', 'Retry build_deb']
     });
+  }
+  await assertFile(debPath, 'built .deb file');
+  if (buildinfoPath) {
+    await assertFile(buildinfoPath, 'built .buildinfo file');
+  }
+  const sha256 = await artifactHashes({ deb: debPath, changes: changesPath, buildinfo: buildinfoPath });
+  const actualByPath = new Map<string, string>([
+    [debPath, sha256.deb],
+    [changesPath, sha256.changes],
+    ...(buildinfoPath ? [[buildinfoPath, sha256.buildinfo] as const] : [])
+  ]);
+  for (const artifact of listed.files) {
+    const actual = actualByPath.get(artifact.path);
+    if (actual && actual !== artifact.sha256) {
+      throw failure('A build artifact does not match the .changes SHA-256 manifest.', {
+        logExcerpt: log,
+        suggestedFix: 'Rebuild from a clean output directory and verify the package toolchain.',
+        nextActions: ['Inspect artifact timestamps and hashes', 'Clean stale artifacts', 'Retry build_deb']
+      });
+    }
   }
   if (path.resolve(outputDir) !== path.resolve(parentDir)) {
     const targetDeb = path.join(outputDir, path.basename(debPath));
@@ -280,7 +316,6 @@ export async function buildDeb(input: BuildInput, context: ToolContext): Promise
     debPath = targetDeb;
     changesPath = targetChanges;
   }
-  const sha256 = await artifactHashes({ deb: debPath, changes: changesPath, buildinfo: buildinfoPath });
   return { debPath, changesPath, buildinfoPath, sha256, sourceDateEpoch, buildLog: log, staticInspection };
 }
 
@@ -338,8 +373,7 @@ async function packageNameFromDeb(debPath: string): Promise<string> {
 
 function aptProgressHandler(
   packageName: string,
-  schedule: (event: ProgressEvent) => void,
-  finalStage = 'Installed'
+  schedule: (event: ProgressEvent) => void
 ): (line: string) => void {
   return (line: string) => {
     const parsed = parsePmstatus(line);
@@ -347,10 +381,10 @@ function aptProgressHandler(
       return;
     }
     const stage = stageForAction(parsed.action);
-    const percent = stage.percent > 0 ? stage.percent : parsed.percent;
+    const reportedPercent = stage.percent > 0 ? stage.percent : parsed.percent;
     schedule({
-      percent,
-      stage: percent === 100 ? finalStage : stage.stage,
+      percent: Math.min(reportedPercent, 90),
+      stage: reportedPercent >= 100 ? 'Verifying' : stage.stage,
       message: `${parsed.packageName}: ${parsed.action}`,
       packageName: parsed.packageName || packageName,
       source: 'apt'
@@ -384,6 +418,8 @@ export async function installDeb(input: InstallInput, context: ToolContext, serv
     progressChain = progressChain.then(() => collector.push(event));
   };
   await collector.push({ percent: 0, stage: 'Preparing', message: 'Starting installation', packageName, source: 'system' });
+  await collector.push({ percent: 20, stage: 'Preparing', message: 'APT installation started', packageName, source: 'system' });
+  await collector.push({ percent: 40, stage: 'Unpacking', message: 'Preparing the APT unpacking phase', packageName, source: 'system' });
   const aptHandler = aptProgressHandler(packageName, schedule);
   const dpkgHandler = dpkgProgressHandler(schedule);
   const progressHandler = (line: string): void => {
@@ -407,6 +443,7 @@ export async function installDeb(input: InstallInput, context: ToolContext, serv
       nextActions: diagnosis.nextActions
     });
   }
+  await collector.push({ percent: 80, stage: 'Configuring', message: 'Completing the APT configuration phase', packageName, source: 'system' });
   await collector.push({ percent: 100, stage: 'Installed', message: `${packageName} installed`, packageName, source: 'system' });
   return {
     installed: true,
@@ -433,7 +470,9 @@ export async function uninstallDeb(input: UninstallInput, context: ToolContext, 
     progressChain = progressChain.then(() => collector.push(event));
   };
   await collector.push({ percent: 0, stage: 'Preparing', message: `Starting removal of ${input.packageName}`, packageName: input.packageName, source: 'system' });
-  const aptHandler = aptProgressHandler(input.packageName, schedule, 'Removed');
+  await collector.push({ percent: 20, stage: 'Preparing', message: 'APT removal started', packageName: input.packageName, source: 'system' });
+  await collector.push({ percent: 40, stage: 'Removing', message: 'Removing the package with APT', packageName: input.packageName, source: 'system' });
+  const aptHandler = aptProgressHandler(input.packageName, schedule);
   const dpkgHandler = dpkgProgressHandler(schedule);
   const progressHandler = (line: string): void => {
     aptHandler(line);
@@ -468,6 +507,7 @@ export async function uninstallDeb(input: UninstallInput, context: ToolContext, 
       nextActions: ['Run dpkg --audit', 'Request elevation again', 'Retry uninstall_deb']
     });
   }
+  await collector.push({ percent: 80, stage: 'Verifying', message: 'Verifying package removal', packageName: input.packageName, source: 'system' });
   await collector.push({ percent: 100, stage: 'Removed', message: `${input.packageName} removed`, packageName: input.packageName, source: 'system' });
   return { removed: true, log, progressEvents: collector.events };
 }
@@ -680,7 +720,7 @@ export async function validatePackage(input: ValidationInput, context: ToolConte
 
   let autopkgtest: Record<string, unknown>;
   try {
-    autopkgtest = await runAutopkgtest({ sourceDir, testName: input.testName, runner: input.runner }, context);
+    autopkgtest = await runAutopkgtest({ sourceDir, testName: input.testName, runner: input.runner, virtServer: input.virtServer }, context);
   } catch (error) {
     gates.push({ gate: 'autopkgtest', passed: false, diagnosis: toErrorContract(error) });
     return { ready: false, gates, debPath: build.debPath, changesPath: build.changesPath };

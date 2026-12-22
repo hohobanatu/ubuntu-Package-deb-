@@ -75,6 +75,13 @@ describe('tool JSON schemas', () => {
     expect(() => ajv.compile(definition!.outputSchema)).not.toThrow();
   });
 
+  it('preserves required success fields in output schemas', () => {
+    const definition = toolDefinitions.find((entry) => entry.name === 'build_deb');
+    expect(definition?.outputSchema.required).toEqual(expect.arrayContaining(['debPath', 'changesPath', 'buildLog']));
+    const validate = ajv.compile(definition!.outputSchema);
+    expect(validate({})).toBe(false);
+  });
+
   it('validates the semantic error contract', () => {
     const validate = ajv.compile(errorContractJsonSchema);
     expect(validate({

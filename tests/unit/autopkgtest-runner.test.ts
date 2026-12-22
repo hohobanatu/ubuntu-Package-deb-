@@ -40,6 +40,12 @@ describe('opt-in autopkgtest runner', () => {
     expect(args).toContain('--\nnull');
   });
 
+  it('forwards the requested virt server', async () => {
+    await runAutopkgtest({ sourceDir: '.', testName: 'smoke', runner: 'autopkgtest', virtServer: 'custom' }, context);
+    const args = await fs.readFile(path.join(workspace, 'args.txt'), 'utf8');
+    expect(args).toContain('--\ncustom');
+  });
+
   it('keeps direct execution as the default', async () => {
     const script = path.join(workspace, 'debian', 'tests', 'smoke');
     await fs.writeFile(script, '#!/bin/sh\nexit 0\n', { mode: 0o755 });

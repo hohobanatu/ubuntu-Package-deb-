@@ -31,6 +31,7 @@ import {
 
 const ajv = new Ajv({ allErrors: true, strict: false });
 const validators = new Map<string, ReturnType<Ajv['compile']>>();
+const outputValidators = new Map<string, ReturnType<Ajv['compile']>>();
 const privilegedTools = new Set([
   'install_deb',
   'uninstall_deb',
@@ -63,6 +64,20 @@ function validatorFor(name: string) {
   }
   const validator = ajv.compile(definition.inputSchema);
   validators.set(name, validator);
+  return validator;
+}
+
+function outputValidatorFor(name: string) {
+  const existing = outputValidators.get(name);
+  if (existing) {
+    return existing;
+  }
+  const definition = toolDefinitionByName.get(name);
+  if (!definition) {
+    throw failure(`Unknown tool: ${name}`);
+  }
+  const validator = ajv.compile(definition.outputSchema);
+  outputValidators.set(name, validator);
   return validator;
 }
 
@@ -206,6 +221,14 @@ export function createMcpServer(
             throw failure(`Unsupported tool: ${name}`);
         }
       });
+      const validateOutput = outputValidatorFor(name);
+      if (!validateOutput(output)) {
+        throw failure('Tool output does not match its JSON Schema.', {
+          logExcerpt: ajv.errorsText(validateOutput.errors, { separator: '\n' }),
+          suggestedFix: 'Correct the tool handler result before returning it to the LLM.',
+          nextActions: ['Inspect the output schema', 'Fix the handler contract', 'Retry the tool']
+        });
+      }
       services.audit?.record({
         tool: name,
         status: extra.signal.aborted ? 'cancelled' : 'success',

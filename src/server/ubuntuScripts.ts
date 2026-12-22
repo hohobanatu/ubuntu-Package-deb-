@@ -50,11 +50,13 @@ export async function installUbuntuScript(input: InstallScriptInput, context: To
     signal: context.signal
   });
   await progress.push(60, 'Verifying', 'Verifying the installed script');
+  await progress.push(40, 'Installing', 'Script copied into /usr/local/bin');
   const log = combinedLog(result);
   const verification = result.exitCode === 0 ? await runCommand('sudo', ['-n', 'test', '-x', destination], { cwd: context.workspaceRoot, timeoutMs: 30000, signal: context.signal }) : undefined;
   if (result.exitCode !== 0 || result.timedOut || result.cancelled || verification?.exitCode !== 0) {
     throw commandFailure('Ubuntu script installation failed.', result, 'Inspect sudo permissions and the script source.', ['Check administrator access', 'Retry with a new confirmation token']);
   }
+  await progress.push(80, 'Finalizing', 'Script installation verified');
   await progress.push(100, 'Installed', `${scriptName} installed successfully`);
   return {
     installed: true,
@@ -82,12 +84,14 @@ export async function uninstallUbuntuScript(input: UninstallScriptInput, context
     timeoutMs: 2 * 60 * 1000,
     signal: context.signal
   });
+  await progress.push(40, 'Removing', 'Script removal requested');
   await progress.push(60, 'Verifying', 'Verifying script removal');
   const log = combinedLog(result);
   const verification = result.exitCode === 0 ? await runCommand('sudo', ['-n', 'test', '!', '-e', destination], { cwd: context.workspaceRoot, timeoutMs: 30000, signal: context.signal }) : undefined;
   if (result.exitCode !== 0 || result.timedOut || result.cancelled || verification?.exitCode !== 0) {
     throw commandFailure('Ubuntu script removal failed.', result, 'Inspect sudo permissions and the installed script.', ['Check administrator access', 'Retry with a new confirmation token']);
   }
+  await progress.push(80, 'Finalizing', 'Script removal verified');
   await progress.push(100, 'Removed', `${scriptName} removed successfully`);
   return { removed: true, log: [log, combinedLog(verification!)].filter(Boolean).join('\n'), progressEvents: progress.collector.events, successMessage: `Ubuntu script ${scriptName} removed successfully.` };
 }
@@ -137,6 +141,7 @@ export async function installDesktopEntry(input: InstallDesktopInput, context: T
   if (failed || verificationResults.length !== commands.length) {
     throw commandFailure('Desktop launcher installation failed.', commands[0].result, 'Inspect sudo permissions and desktop-file validation.', ['Check administrator access', 'Retry with a new confirmation token']);
   }
+  await progress.push(80, 'Finalizing', 'Desktop launcher verified');
   await progress.push(100, 'Installed', 'Desktop launcher installed successfully');
   return {
     installed: true,
@@ -185,6 +190,7 @@ export async function uninstallDesktopEntry(input: UninstallDesktopInput, contex
   if (results.some((result) => result.exitCode !== 0 || result.timedOut || result.cancelled) || verificationResults.some((result) => result.exitCode !== 0) || verificationResults.length !== results.length) {
     throw commandFailure('Desktop launcher removal failed.', results[0], 'Inspect sudo permissions and installed desktop files.', ['Check administrator access', 'Retry with a new confirmation token']);
   }
+  await progress.push(80, 'Finalizing', 'Desktop launcher removal verified');
   await progress.push(100, 'Removed', 'Desktop launcher removed successfully');
   return { removed: true, log, progressEvents: progress.collector.events, successMessage: 'Ubuntu desktop launcher and icon removed successfully.' };
 }

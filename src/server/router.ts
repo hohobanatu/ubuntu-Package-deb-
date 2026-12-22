@@ -55,7 +55,7 @@ function detectAction(task: string, requested: RouteInput['action']): RouteActio
   const hasBuild = /\bbuild\b/.test(text);
   const hasInstall = /\binstall\b/.test(text);
   const hasUninstall = /\b(uninstall|remove|purge|delete)\b/.test(text);
-  if ((hasBuild && hasInstall) || (hasInstall && hasUninstall)) {
+  if ([hasBuild, hasInstall, hasUninstall].filter(Boolean).length > 1) {
     return 'full';
   }
   if (hasUninstall) {
@@ -82,24 +82,27 @@ function detectAction(task: string, requested: RouteInput['action']): RouteActio
 function flowFor(
   platform: RoutePlatform,
   action: RouteAction,
-  flowType: RouteFlowType
+  flowType: RouteFlowType,
+  includeBuild: boolean,
+  includeInstall: boolean,
+  includeUninstall: boolean
 ): { flow: FlowStep[]; notes: string[]; successMessage: string } {
   let flow: FlowStep[] = [];
   let notes: string[] = [];
   let successMessage = 'Task completed successfully.';
   if (flowType === 'android') {
     notes = ['Requires a JDK, Gradle or a Gradle wrapper, Android SDK build-tools, and adb for device operations.', 'Device installation requires Android 13 (SDK 33) or newer.'];
-    if (action === 'build' || action === 'full') {
+    if (action === 'build' || (action === 'full' && includeBuild)) {
       flow.push(step('scaffold_android_project', 'Create the Android project if it does not exist.'), step('build_apk', 'Build the debug APK with Gradle.'), step('inspect_apk', 'Inspect APK identity and SDK metadata.'));
     }
     if (action === 'inspect') {
       flow.push(step('inspect_apk', 'Inspect the selected APK.'));
     }
-    if (action === 'install' || action === 'full') {
+    if (action === 'install' || (action === 'full' && includeInstall)) {
       flow.push(step('request_elevation', 'Request an IDE confirmation for the exact APK.'), confirmation('install_apk', 'Install or replace the APK on the connected Android 13+ device.'));
       successMessage = 'APK installed successfully on the Android device.';
     }
-    if (action === 'uninstall') {
+    if (action === 'uninstall' || (action === 'full' && includeUninstall)) {
       flow.push(step('request_elevation', 'Request an IDE confirmation for the exact Android package.'), confirmation('uninstall_apk', 'Remove the Android package and verify its absence.'));
       successMessage = 'Android package removed successfully.';
     }
@@ -109,18 +112,18 @@ function flowFor(
     }
   } else if (flowType === 'windows') {
     notes = ['The portable flow cross-compiles C with MinGW and runs or deploys EXE files with Wine.', 'Arbitrary MSI installers are not promised; use a Windows VM for installer-specific requirements.'];
-    if (action === 'build' || action === 'full') {
+    if (action === 'build' || (action === 'full' && includeBuild)) {
       flow.push(step('scaffold_windows_project', 'Create the portable C project if needed.'), step('build_windows_executable', 'Cross-compile the Windows EXE with MinGW.'));
     }
-    if (action === 'test' || action === 'full') {
+    if (action === 'test' || (action === 'full' && includeBuild && includeInstall)) {
       flow.push(step('request_elevation', 'Request confirmation before executing an untrusted Windows binary.'), confirmation('run_windows_executable', 'Run the EXE under a workspace-local Wine prefix.'));
       successMessage = 'Windows executable completed successfully under Wine.';
     }
-    if (action === 'install' || action === 'full') {
+    if (action === 'install' || (action === 'full' && includeInstall)) {
       flow.push(step('request_elevation', 'Request confirmation for the exact portable EXE deployment.'), confirmation('install_windows_app', 'Deploy the EXE and create an Ubuntu launcher and icon.'));
       successMessage = 'Windows portable app installed successfully with an Ubuntu launcher.';
     }
-    if (action === 'uninstall') {
+    if (action === 'uninstall' || (action === 'full' && includeUninstall)) {
       flow.push(step('request_elevation', 'Request confirmation for the exact portable app removal.'), confirmation('uninstall_windows_app', 'Remove the portable app, launcher, and icon.'));
       successMessage = 'Windows portable app removed successfully.';
     }
@@ -128,15 +131,15 @@ function flowFor(
       flow.push(step('build_windows_executable', 'Validate that the Windows source can be cross-compiled.'));
     }
   } else if (flowType === 'macos') {
-    notes = ['Native macOS compilation and /Applications changes require a macOS 13+ host with Swift or Xcode.', 'Bundles produced by this tool are unsigned and not notarized unless the host workflow signs them separately.'];
-    if (action === 'build' || action === 'full' || action === 'inspect') {
+    notes = ['Native macOS compilation and /Applications changes require a macOS 13+ host with Swift or Xcode.', 'The tool reports codesign verification but never notarizes; distribution signing requires a separate Developer ID workflow.'];
+    if (action === 'build' || action === 'inspect' || (action === 'full' && includeBuild)) {
       flow.push(step('scaffold_macos_project', 'Create the Swift macOS source project if needed.'), step('build_macos_app', 'Build a native .app bundle on macOS.'), step('inspect_macos_app', 'Validate the bundle and executable.'));
     }
-    if (action === 'install' || action === 'full') {
+    if (action === 'install' || (action === 'full' && includeInstall)) {
       flow.push(step('request_elevation', 'Request confirmation for the exact /Applications destination.'), confirmation('install_macos_app', 'Install the validated .app bundle on macOS.'));
       successMessage = 'macOS app installed successfully in /Applications.';
     }
-    if (action === 'uninstall') {
+    if (action === 'uninstall' || (action === 'full' && includeUninstall)) {
       flow.push(step('request_elevation', 'Request confirmation for the exact /Applications destination.'), confirmation('uninstall_macos_app', 'Remove the named app from /Applications.'));
       successMessage = 'macOS app removed successfully.';
     }
@@ -145,11 +148,15 @@ function flowFor(
     }
   } else if (flowType === 'ubuntu-script') {
     notes = ['Scripts are installed directly into /usr/local/bin; no compilation gate is required.', 'The script source must remain inside the configured workspace.'];
-    if (action === 'install' || action === 'full' || action === 'build') {
+    if (action === 'install' || (action === 'full' && includeInstall)) {
       flow.push(step('request_elevation', 'Request confirmation for the exact /usr/local/bin destination.'), confirmation('install_ubuntu_script', 'Install the script with executable permissions.'));
       successMessage = 'Ubuntu script installed successfully.';
     }
-    if (action === 'uninstall') {
+    if (action === 'build') {
+      notes.push('Scripts do not have a compilation step; use the install action to install the script.');
+      successMessage = 'No script build step is required.';
+    }
+    if (action === 'uninstall' || (action === 'full' && includeUninstall)) {
       flow.push(step('request_elevation', 'Request confirmation for the exact /usr/local/bin destination.'), confirmation('uninstall_ubuntu_script', 'Remove the script and verify its absence.'));
       successMessage = 'Ubuntu script removed successfully.';
     }
@@ -158,11 +165,15 @@ function flowFor(
     }
   } else if (flowType === 'desktop') {
     notes = ['The launcher and optional icon are installed only into fixed /usr/share destinations after confirmation.'];
-    if (action === 'install' || action === 'full' || action === 'build') {
+    if (action === 'install' || (action === 'full' && includeInstall)) {
       flow.push(step('request_elevation', 'Request confirmation for the exact launcher and icon destinations.'), confirmation('install_desktop_entry', 'Install the Ubuntu launcher and optional icon.'));
       successMessage = 'Ubuntu desktop launcher and icon installed successfully.';
     }
-    if (action === 'uninstall') {
+    if (action === 'build') {
+      notes.push('Desktop launchers do not have a compilation step; use the install action to install the launcher and icon.');
+      successMessage = 'No desktop launcher build step is required.';
+    }
+    if (action === 'uninstall' || (action === 'full' && includeUninstall)) {
       flow.push(step('request_elevation', 'Request confirmation for the exact launcher and icon destinations.'), confirmation('uninstall_desktop_entry', 'Remove the launcher and optional icon.'));
       successMessage = 'Ubuntu desktop launcher and icon removed successfully.';
     }
@@ -171,7 +182,7 @@ function flowFor(
     }
   } else {
     notes = ['The existing Debian validation gates and confirmation tokens remain the default Ubuntu flow.'];
-    if (action === 'build' || action === 'full') {
+    if (action === 'build' || (action === 'full' && includeBuild)) {
       flow.push(step('scaffold_debian_package', 'Create or update the Debian packaging tree.'), step('build_deb', 'Build the binary package.'), step('lint_deb', 'Run lintian and return parsed tags.'), step('run_autopkgtest', 'Run the package smoke tests.'));
     }
     if (action === 'inspect') {
@@ -180,11 +191,11 @@ function flowFor(
     if (action === 'test') {
       flow.push(step('run_autopkgtest', 'Run the package tests with the direct runner.'));
     }
-    if (action === 'install' || action === 'full') {
+    if (action === 'install' || (action === 'full' && includeInstall)) {
       flow.push(step('request_elevation', 'Request confirmation for the exact .deb artifact.'), confirmation('install_deb', 'Install the package with APT progress.'));
       successMessage = 'Ubuntu package installed successfully.';
     }
-    if (action === 'uninstall') {
+    if (action === 'uninstall' || (action === 'full' && includeUninstall)) {
       flow.push(step('request_elevation', 'Request confirmation for the exact package name.'), confirmation('uninstall_deb', 'Purge the package and verify its removal.'));
       successMessage = 'Ubuntu package removed successfully.';
     }
@@ -209,8 +220,19 @@ export function routePackageTask(input: RouteInput): Record<string, unknown> {
   } else if (platform === 'ubuntu' && /\b(script|scripts)\b/.test(text) && !/\b(deb|debian|dpkg|package)\b/.test(text)) {
     flowType = 'ubuntu-script';
   }
-  const planned = flowFor(platform, action, flowType);
+  const hasBuild = /\bbuild\b/.test(text);
+  const hasInstall = /\binstall\b/.test(text);
+  const hasUninstall = /\b(uninstall|remove|purge|delete)\b/.test(text);
+  const hasRequestedOperation = hasBuild || hasInstall || hasUninstall;
+  const implicitFull = action === 'full' && !hasRequestedOperation;
+  const includeBuild = input.action === 'full' || hasBuild || implicitFull;
+  const includeInstall = input.action === 'full' || hasInstall || implicitFull;
+  const includeUninstall = input.action === 'full' || hasUninstall;
+  const planned = flowFor(platform, action, flowType, includeBuild, includeInstall, includeUninstall);
   const tools = [...new Set(planned.flow.map((entry) => entry.tool))];
+  const notes = action === 'full'
+    ? [...planned.notes, 'Full flows include only the requested operations; explicit action full selects the complete lifecycle.']
+    : planned.notes;
   return {
     platform,
     action,
@@ -218,7 +240,7 @@ export function routePackageTask(input: RouteInput): Record<string, unknown> {
     flow: planned.flow,
     tools,
     requiresConfirmation: planned.flow.some((entry) => entry.requiresConfirmation),
-    notes: planned.notes,
+    notes,
     successMessage: planned.successMessage
   };
 }

@@ -2,6 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { failure } from '../shared/errors.js';
 import type { ToolContext } from '../shared/types.js';
+import { changedFiles, snapshotFiles } from './artifacts.js';
 import { artifactHashes } from './integrity.js';
 import { consumePlatformElevation } from './platformElevation.js';
 import {
@@ -121,6 +122,8 @@ export async function buildApk(input: BuildApkInput, context: ToolContext): Prom
       nextActions: ['Create a Gradle project', 'Retry build_apk']
     });
   }
+  const apkSnapshot = await snapshotFiles(await findFilesWithExtension(projectDir, '.apk'));
+  const outputApkSnapshot = await snapshotFiles(await findFilesWithExtension(outputDir, '.apk'));
   const task = `assemble${variant.charAt(0).toUpperCase()}${variant.slice(1)}`;
   const command = hasWrapper ? 'sh' : 'gradle';
   const args = hasWrapper ? [wrapper, task] : [task];
@@ -142,12 +145,17 @@ export async function buildApk(input: BuildApkInput, context: ToolContext): Prom
     throw commandFailure(result.cancelled ? 'APK build was cancelled.' : 'APK build failed.', result, 'Inspect the Gradle output and Android SDK configuration.', ['Correct the Gradle project', 'Retry build_apk']);
   }
   const candidates = await findFilesWithExtension(projectDir, '.apk');
-  const candidate = candidates.find((candidatePath) => path.dirname(candidatePath) !== outputDir) ?? candidates[0];
+  const outputCandidates = await findFilesWithExtension(outputDir, '.apk');
+  const changed = [...new Set([
+    ...await changedFiles(candidates, apkSnapshot),
+    ...await changedFiles(outputCandidates, outputApkSnapshot)
+  ])];
+  const candidate = changed.find((candidatePath) => path.dirname(candidatePath) !== outputDir) ?? changed[0];
   if (!candidate) {
-    throw failure('Gradle completed but no APK was produced.', {
+    throw failure('Gradle completed but no new or updated APK was produced.', {
       logExcerpt: log,
-      suggestedFix: 'Check the Gradle variant and Android application configuration.',
-      nextActions: ['Inspect the Gradle output', 'Retry build_apk']
+      suggestedFix: 'Check the Gradle variant and Android application configuration, and remove stale APK outputs.',
+      nextActions: ['Inspect the Gradle output', 'Clean stale APKs', 'Retry build_apk']
     });
   }
   const apkPath = path.join(outputDir, path.basename(candidate));
@@ -335,6 +343,7 @@ export async function uninstallApk(input: UninstallApkInput, context: ToolContex
       nextActions: ['Run adb shell pm path', 'Request a new confirmation token']
     });
   }
+  await progress.push(80, 'Finalizing', 'Android package removal verified');
   await progress.push(100, 'Removed', `${packageName} removed successfully`);
   return { removed: true, log: [log, combinedLog(pathResult)].filter(Boolean).join('\n'), progressEvents: progress.collector.events, successMessage: `Android package ${packageName} removed successfully.` };
 }

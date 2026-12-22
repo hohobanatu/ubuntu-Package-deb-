@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { failure, toolFailure } from '../../src/shared/errors.js';
-import { ElevationManager } from '../../src/server/elevation.js';
+import { ElevationManager, elevationCommand } from '../../src/server/elevation.js';
 import { resolveWorkspacePath } from '../../src/server/paths.js';
 
 describe('workspace path safety', () => {
@@ -18,6 +18,17 @@ describe('workspace path safety', () => {
     expect(() => resolveWorkspacePath(root, '../outside')).toThrow(/traversal|escapes/);
     expect(() => resolveWorkspacePath(root, '/tmp/outside')).toThrow(/escapes/);
     expect(() => resolveWorkspacePath(root, 'pkg/../../outside')).toThrow(/traversal/);
+  });
+
+  it('rejects line breaks in paths', () => {
+    const root = path.resolve('/workspace/example');
+    expect(() => resolveWorkspacePath(root, 'pkg/bad\nname')).toThrow(/line break/);
+  });
+
+  it('shell-quotes approval commands without changing safe paths', () => {
+    expect(elevationCommand('install', '/workspace/a.deb')).toBe('sudo -n apt-get install -y -o APT::Status-Fd=2 /workspace/a.deb');
+    expect(elevationCommand('install', '/workspace/a b.deb')).toBe("sudo -n apt-get install -y -o APT::Status-Fd=2 '/workspace/a b.deb'");
+    expect(elevationCommand('install', "/workspace/a'b.deb")).toContain(`'"'"'`);
   });
 
   it('rejects symlink escapes', async () => {

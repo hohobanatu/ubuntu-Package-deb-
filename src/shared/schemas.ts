@@ -1,12 +1,7 @@
-import type { ErrorContract } from './types.js';
+import type { ErrorContract, ToolDefinition } from './types.js';
 import { platformToolDefinitions } from './platformSchemas.js';
 
-export interface ToolDefinition {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-  outputSchema: Record<string, unknown>;
-}
+export type { ToolDefinition } from './types.js';
 
 const errorContractSchema: Record<string, unknown> = {
   type: 'object',
@@ -21,6 +16,7 @@ const errorContractSchema: Record<string, unknown> = {
 };
 
 const withErrorContract = (success: Record<string, unknown>): Record<string, unknown> => ({
+  ...success,
   type: 'object',
   properties: {
     ...((success.properties ?? {}) as Record<string, unknown>),

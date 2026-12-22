@@ -79,7 +79,7 @@ export async function scaffoldMacosProject(input: ScaffoldMacosInput, context: T
   const files: Array<[string, string]> = [
     ['Package.swift', swiftPackage(appName, target)],
     [`Sources/${target}/main.swift`, swiftMain(appName)],
-    ['README.md', `# ${appName}\n\nNative macOS 13+ Swift app source.\n\nBuild on macOS with build_macos_app. The resulting bundle is unsigned and not notarized unless you perform those steps separately on macOS.\nBundle identifier: ${bundleIdentifier}\n`]
+    ['README.md', `# ${appName}\n\nNative macOS 13+ Swift app source.\n\nBuild on macOS with build_macos_app. The build reports codesign verification; notarization is never performed automatically.\nBundle identifier: ${bundleIdentifier}\n`]
   ];
   const generatedFiles: string[] = [];
   for (const [relative, content] of files) {
@@ -207,8 +207,8 @@ export async function buildMacosApp(input: BuildMacosInput, context: ToolContext
   let appPath: string | undefined;
   let executablePath: string | undefined;
   if (xcode) {
-    const bundles = [...await findAppBundles(derivedDataPath), ...await findAppBundles(projectDir)];
-    appPath = bundles.find((bundle) => path.basename(bundle) === `${scheme}.app`) ?? bundles[0];
+    const bundles = await findAppBundles(derivedDataPath);
+    appPath = bundles.find((bundle) => path.basename(bundle) === `${scheme}.app`) ?? (bundles.length === 1 ? bundles[0] : undefined);
     if (appPath) {
       const plist = await fs.readFile(path.join(appPath, 'Contents', 'Info.plist'), 'utf8').catch(() => '');
       const executableName = plistValue(plist, 'CFBundleExecutable');
@@ -250,14 +250,18 @@ export async function buildMacosApp(input: BuildMacosInput, context: ToolContext
       nextActions: ['Inspect the build products', 'Retry build_macos_app']
     });
   }
+  const inspection = await inspectMacosApp({ appPath }, context);
+  const signed = inspection.signingStatus === 'verified';
   const sha256 = await artifactHashes({ executable: executablePath });
   return {
     appPath,
     buildLog: log,
     sha256,
-    signed: false,
+    signed,
     notarized: false,
-    successMessage: `macOS app bundle created at ${appPath}; signing and notarization were not performed.`
+    successMessage: signed
+      ? `macOS app bundle created at ${appPath}; its signature was verified and notarization was not performed.`
+      : `macOS app bundle created at ${appPath}; signing and notarization were not performed.`
   };
 }
 
@@ -289,11 +293,13 @@ export async function installMacosApp(input: InstallMacosInput, context: ToolCon
     timeoutMs: 2 * 60 * 1000,
     signal: context.signal
   });
+  await progress.push(40, 'Copying', 'App bundle copied to /Applications');
   await progress.push(60, 'Verifying', 'Verifying the installed app bundle');
   const log = combinedLog(result);
   if (result.exitCode !== 0 || result.timedOut || result.cancelled || !(await fileExists(destination))) {
     throw commandFailure('macOS application installation failed.', result, 'Inspect sudo and /Applications permissions.', ['Check macOS administrator access', 'Retry with a new confirmation token']);
   }
+  await progress.push(80, 'Finalizing', 'macOS application verified');
   await progress.push(100, 'Installed', `${path.basename(destination)} installed successfully`);
   return { installed: true, appPath: destination, finalPercent: 100, installLog: log, progressEvents: progress.collector.events, successMessage: `${path.basename(destination)} installed successfully in /Applications.` };
 }
@@ -309,16 +315,26 @@ export async function uninstallMacosApp(input: UninstallMacosInput, context: Too
   const progress = createPlatformProgress(context, 'system', path.basename(destination));
   await progress.push(0, 'Preparing', `Preparing to remove ${path.basename(destination)}`);
   await progress.push(20, 'Removing', 'Removing the app from /Applications');
-  const result = await runCommand('sudo', ['-n', 'rm', '-rf', '--', destination], {
+  const existed = await fileExists(destination);
+  const result = existed ? await runCommand('sudo', ['-n', 'rm', '-R', '--', destination], {
     cwd: context.workspaceRoot,
     timeoutMs: 2 * 60 * 1000,
     signal: context.signal
-  });
+  }) : undefined;
+  await progress.push(40, 'Removing', 'macOS app removal requested');
   await progress.push(60, 'Verifying', 'Verifying app removal');
-  const log = combinedLog(result);
-  if (result.exitCode !== 0 || result.timedOut || result.cancelled || await fileExists(destination)) {
+  const log = result ? combinedLog(result) : 'Application was already absent.';
+  if (result && (result.exitCode !== 0 || result.timedOut || result.cancelled)) {
     throw commandFailure('macOS application removal failed.', result, 'Inspect sudo and /Applications permissions.', ['Check macOS administrator access', 'Retry with a new confirmation token']);
   }
+  if (await fileExists(destination)) {
+    throw failure('macOS application removal failed.', {
+      logExcerpt: log,
+      suggestedFix: 'Inspect sudo and /Applications permissions.',
+      nextActions: ['Check macOS administrator access', 'Retry with a new confirmation token']
+    });
+  }
+  await progress.push(80, 'Finalizing', 'macOS application removal verified');
   await progress.push(100, 'Removed', `${path.basename(destination)} removed successfully`);
   return { removed: true, log, progressEvents: progress.collector.events, successMessage: `${path.basename(destination)} removed successfully.` };
 }

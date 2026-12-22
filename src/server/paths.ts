@@ -2,6 +2,7 @@ import path from 'node:path';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import { failure } from '../shared/errors.js';
+import { artifactChanged, type ArtifactSnapshot, type ArtifactState } from './artifacts.js';
 
 function realPathWithMissing(inputPath: string): string {
   const missing: string[] = [];
@@ -45,6 +46,12 @@ export function resolveWorkspacePath(workspaceRoot: string, inputPath: string): 
     throw failure('Path contains a null byte.', {
       suggestedFix: 'Remove the null byte and retry.',
       nextActions: ['Provide a plain filesystem path']
+    });
+  }
+  if (/[\r\n]/.test(inputPath)) {
+    throw failure('Path contains a line break.', {
+      suggestedFix: 'Remove line breaks and retry with a plain filesystem path.',
+      nextActions: ['Provide a single-line path']
     });
   }
   if (inputPath.split(/[\\/]/).includes('..')) {
@@ -94,7 +101,11 @@ export async function assertFile(filePath: string, label: string): Promise<void>
   }
 }
 
-export async function latestFileWithExtension(directory: string, extension: string): Promise<string | undefined> {
+export async function latestFileWithExtension(
+  directory: string,
+  extension: string,
+  previous?: ArtifactSnapshot
+): Promise<string | undefined> {
   try {
     const entries = await fs.readdir(directory, { withFileTypes: true });
     const candidates = await Promise.all(
@@ -103,11 +114,14 @@ export async function latestFileWithExtension(directory: string, extension: stri
         .map(async (entry) => {
           const filePath = path.join(directory, entry.name);
           const stat = await fs.stat(filePath);
-          return { filePath, mtimeMs: stat.mtimeMs };
+          const state: ArtifactState = { mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, size: stat.size };
+          return { filePath, mtimeMs: stat.mtimeMs, state };
         })
     );
-    candidates.sort((left, right) => right.mtimeMs - left.mtimeMs);
-    return candidates[0]?.filePath;
+    const changed = candidates
+      .filter((candidate) => !previous || artifactChanged(previous, candidate.filePath, candidate.state))
+      .sort((left, right) => right.mtimeMs - left.mtimeMs);
+    return changed[0]?.filePath;
   } catch {
     return undefined;
   }
