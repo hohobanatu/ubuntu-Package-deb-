@@ -41,10 +41,12 @@ describe('scaffold_debian_package', () => {
       'debian/control',
       'debian/changelog',
       'debian/rules',
-      'debian/compat'
+      'debian/copyright'
     ]));
+    expect(result.generatedFiles).not.toContain('debian/compat');
     const control = await fs.readFile(path.join(workspace, 'pkg', 'debian', 'control'), 'utf8');
     expect(control).toContain('Package: hello');
+    expect(control).toContain('Build-Depends: debhelper-compat (= 13)');
     expect(control).toContain('Depends: ${misc:Depends}');
     const inspection = await inspectDebianSource(path.join(workspace, 'pkg'));
     expect(inspection.passed).toBe(true);

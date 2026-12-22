@@ -31,12 +31,13 @@ describe('APT and dpkg progress parsing', () => {
     expect(parseDpkgProgress('Setting up hello (1.0) ...')).toMatchObject({ percent: 80 });
   });
 
-  it('keeps collected percentages monotonic', async () => {
+  it('keeps collected percentages strictly increasing', async () => {
     const collector = createProgressCollector();
     await collector.push({ percent: 40, stage: 'Unpacking', message: 'one', source: 'apt' });
     await collector.push({ percent: 20, stage: 'Preparing', message: 'two', source: 'apt' });
+    await collector.push({ percent: 40, stage: 'Unpacking', message: 'duplicate', source: 'dpkg' });
     await collector.push({ percent: 100, stage: 'Installed', message: 'three', source: 'system' });
-    expect(collector.events.map((event) => event.percent)).toEqual([40, 40, 100]);
+    expect(collector.events.map((event) => event.percent)).toEqual([40, 100]);
   });
 });
 
@@ -52,5 +53,7 @@ describe('lintian and piuparts parsing', () => {
     expect(parsePiupartsResult('Installation OK', 0)).toBe(true);
     expect(parsePiupartsResult('FAIL: leftover files', 0)).toBe(false);
     expect(parsePiupartsResult('Installation OK', 1)).toBe(false);
+    expect(parsePiupartsResult('ERROR: WARN: Broken symlinks\nINFO: PASS: All tests', 0)).toBe(true);
+    expect(parsePiupartsResult('ERROR: WARN: Broken symlinks\nFAIL: All tests', 0)).toBe(false);
   });
 });

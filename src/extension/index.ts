@@ -31,9 +31,9 @@ const allowedInputs: Record<string, string[]> = {
   scaffold: ['sourceDir', 'packageName', 'version', 'maintainer', 'description', 'depends'],
   build: ['sourceDir', 'outputDir', 'allowNetwork'],
   lint: ['changesPath', 'pedantic', 'allowNetwork'],
-  autopkgtest: ['sourceDir', 'testName'],
+  autopkgtest: ['sourceDir', 'testName', 'runner', 'virtServer'],
   diagnose: ['log', 'tool'],
-  validate: ['sourceDir', 'outputDir', 'basetgz', 'testName', 'pedantic', 'allowNetwork', 'installSmokeTest'],
+  validate: ['sourceDir', 'outputDir', 'basetgz', 'testName', 'pedantic', 'allowNetwork', 'installSmokeTest', 'runner', 'virtServer'],
   install: ['debPath'],
   uninstall: ['packageName'],
   piuparts: ['debPath', 'basetgz']
@@ -107,7 +107,7 @@ async function ensureClient(): Promise<Client> {
     post({ type: 'log', severity: 'error', text: chunk.toString('utf8') });
   });
   const mcpClient = new Client(
-    { name: 'ubuntu-deb-builder-vscode', version: '0.1.0' },
+    { name: 'ubuntu-deb-builder-vscode', version: '0.2.0' },
     { capabilities: {} }
   );
   await mcpClient.connect(transport);
@@ -280,6 +280,9 @@ async function runAction(action: string, inputs: Record<string, unknown>): Promi
     case 'autopkgtest':
       await callTool('run_autopkgtest', pickInputs(action, inputs));
       break;
+    case 'audit':
+      await callTool('audit_log', { limit: 50 });
+      break;
     case 'diagnose':
       await callTool('diagnose_failure', pickInputs(action, inputs));
       break;
@@ -324,6 +327,19 @@ async function cancelActive(): Promise<void> {
 }
 
 async function handleChat(message: string, inputs: Record<string, unknown>): Promise<void> {
+  const routeOutcome = await callTool('route_package_task', { task: message }, false);
+  if (routeOutcome.isError) {
+    post({ type: 'log', severity: 'error', text: JSON.stringify(sanitizeForUi(routeOutcome.value), null, 2) });
+    return;
+  }
+  if (routeOutcome.value.flowType !== 'deb') {
+    post({
+      type: 'log',
+      severity: 'info',
+      text: `Router selected ${String(routeOutcome.value.platform)} / ${String(routeOutcome.value.flowType)}. Use the MCP tools in the returned plan for this platform; the Ubuntu Deb Builder form only executes Debian flows.`
+    });
+    return;
+  }
   const normalized = message.toLowerCase();
   if (normalized.includes('scaffold')) {
     await runAction('scaffold', inputs);
@@ -339,13 +355,15 @@ async function handleChat(message: string, inputs: Record<string, unknown>): Pro
     await runAction('autopkgtest', inputs);
   } else if (normalized.includes('build')) {
     await runAction('build', inputs);
+  } else if (normalized.includes('audit')) {
+    await runAction('audit', inputs);
   } else if (normalized.includes('diagnose') || normalized.includes('why did')) {
     await runAction('diagnose', { ...inputs, log: inputs.log || message, tool: inputs.tool || 'build' });
   } else {
     post({
       type: 'log',
       severity: 'info',
-      text: 'Supported requests: scaffold, build, lint, autopkgtest, piuparts, install, uninstall, validate, and diagnose.'
+      text: 'Supported requests: scaffold, build, lint, autopkgtest, audit, piuparts, install, uninstall, validate, and diagnose.'
     });
   }
 }
@@ -383,6 +401,8 @@ details{margin-top:12px}#log{max-height:260px;overflow:auto;background:var(--vsc
 <label>.deb path<input id="debPath" placeholder="workspace/dist/hello.deb"></label>
 <label>Piuparts base tarball<input id="basetgz" placeholder="workspace/piuparts-base.tgz"></label>
 <label>Autopkgtest name<input id="testName" value="smoke"></label>
+<label>Test runner<select id="runner"><option value="direct">direct</option><option value="autopkgtest">autopkgtest</option></select></label>
+<label>Virt server<input id="virtServer" value="null"></label>
 <label>Failure log<textarea id="logInput" rows="3"></textarea></label>
 <label>Failure tool<select id="tool"><option value="build">build</option><option value="lint">lint</option><option value="install">install</option><option value="test">test</option></select></label>
 <label><input id="pedantic" type="checkbox" style="width:auto"> Pedantic lint</label>
@@ -393,6 +413,7 @@ details{margin-top:12px}#log{max-height:260px;overflow:auto;background:var(--vsc
 <button data-action="build">Build</button>
 <button data-action="lint">Lint</button>
 <button data-action="autopkgtest">Test</button>
+<button data-action="audit">Audit</button>
 <button data-action="piuparts">Piuparts</button>
 <button data-action="validate">Validate all</button>
 <button data-action="install">Install</button>
@@ -414,7 +435,7 @@ const inputs=()=>({
 sourceDir:byId('sourceDir').value,outputDir:byId('outputDir').value,packageName:byId('packageName').value,
 version:byId('version').value,maintainer:byId('maintainer').value,description:byId('description').value,
 depends:byId('depends').value.split(',').map((entry)=>entry.trim()).filter(Boolean),changesPath:byId('changesPath').value,
-debPath:byId('debPath').value,basetgz:byId('basetgz').value,testName:byId('testName').value||'smoke',
+debPath:byId('debPath').value,basetgz:byId('basetgz').value,testName:byId('testName').value||'smoke',runner:byId('runner').value,virtServer:byId('virtServer').value||'null',
 pedantic:byId('pedantic').checked,allowNetwork:byId('allowNetwork').checked,installSmokeTest:byId('installSmokeTest').checked,
 log:byId('logInput').value,tool:byId('tool').value
 });

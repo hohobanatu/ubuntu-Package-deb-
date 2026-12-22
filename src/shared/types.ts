@@ -19,7 +19,7 @@ export interface ProgressEvent {
   stage: string;
   message: string;
   packageName?: string;
-  source: 'apt' | 'dpkg' | 'system';
+  source: 'apt' | 'dpkg' | 'system' | 'adb' | 'wine';
 }
 
 export interface ToolContext {
@@ -28,6 +28,13 @@ export interface ToolContext {
   signal?: AbortSignal;
   progressToken?: string | number;
   emitProgress?: (event: ProgressEvent) => Promise<void> | void;
+}
+
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  outputSchema: Record<string, unknown>;
 }
 
 export interface CommandResult {

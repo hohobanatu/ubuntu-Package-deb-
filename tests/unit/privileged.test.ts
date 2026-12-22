@@ -64,6 +64,16 @@ describe('privileged tool confirmation and progress', () => {
     expect(progress.length).toBeGreaterThanOrEqual(5);
   });
 
+  it('emits five monotonic stages when APT provides no status lines', async () => {
+    await fs.writeFile(path.join(binDir, 'apt-get'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const issued = services.elevation.request({ operation: 'install', target: path.join(workspace, 'demo.deb'), workspaceRoot: workspace });
+    const result = await installDeb({ debPath: 'demo.deb', confirmToken: issued.token }, context, services);
+    const events = result.progressEvents as ProgressEvent[];
+    expect(events.length).toBeGreaterThanOrEqual(5);
+    expect(events.map((event) => event.percent)).toEqual([...events.map((event) => event.percent)].sort((a, b) => a - b));
+    expect(events.at(-1)).toMatchObject({ percent: 100, stage: 'Installed' });
+  });
+
   it('purges with a separate uninstall token', async () => {
     const issued = services.elevation.request({ operation: 'uninstall', target: 'demo', workspaceRoot: workspace });
     const result = await uninstallDeb({ packageName: 'demo', confirmToken: issued.token }, context, services);
