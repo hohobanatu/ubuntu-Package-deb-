@@ -214,7 +214,8 @@ export const toolDefinitions: ToolDefinition[] = [
       properties: {
         sourceDir: pathProperty,
         testName: { type: 'string', minLength: 1 },
-        runner: { type: 'string', enum: ['direct', 'autopkgtest'], default: 'direct' }
+        runner: { type: 'string', enum: ['direct', 'autopkgtest'], default: 'direct' },
+        virtServer: { type: 'string', pattern: '^[a-z0-9][a-z0-9._-]*$', default: 'null' }
       },
       additionalProperties: false
     },
@@ -353,7 +354,8 @@ export const toolDefinitions: ToolDefinition[] = [
         uninstallConfirmToken: { type: 'string' },
         allowNetwork: { type: 'boolean', default: false },
         installSmokeTest: { type: 'boolean', default: false },
-        runner: { type: 'string', enum: ['direct', 'autopkgtest'], default: 'direct' }
+        runner: { type: 'string', enum: ['direct', 'autopkgtest'], default: 'direct' },
+        virtServer: { type: 'string', pattern: '^[a-z0-9][a-z0-9._-]*$', default: 'null' }
       },
       additionalProperties: false
     },

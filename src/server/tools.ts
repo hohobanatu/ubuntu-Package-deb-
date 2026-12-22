@@ -58,6 +58,7 @@ export interface AutopkgtestInput {
   sourceDir: string;
   testName: string;
   runner?: 'direct' | 'autopkgtest';
+  virtServer?: string;
 }
 
 export interface PiupartsInput {
@@ -85,6 +86,7 @@ export interface ValidationInput {
   allowNetwork?: boolean;
   installSmokeTest?: boolean;
   runner?: 'direct' | 'autopkgtest';
+  virtServer?: string;
 }
 
 const packageNamePattern = /^[a-z0-9][a-z0-9+.-]+$/;
@@ -503,7 +505,7 @@ export async function runAutopkgtest(input: AutopkgtestInput, context: ToolConte
     if (input.testName !== 'all') {
       args.push('--test-name', input.testName);
     }
-    args.push(sourceDir);
+    args.push(sourceDir, '--', input.virtServer ?? 'null');
     const result = await runCommand('autopkgtest', args, {
       cwd: sourceDir,
       timeoutMs: 15 * 60 * 1000,

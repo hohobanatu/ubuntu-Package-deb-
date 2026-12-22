@@ -37,6 +37,7 @@ describe('opt-in autopkgtest runner', () => {
     expect(args).toContain('--no-built-binaries');
     expect(args).toContain('--test-name');
     expect(args).toContain('smoke');
+    expect(args).toContain('--\nnull');
   });
 
   it('keeps direct execution as the default', async () => {

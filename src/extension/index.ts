@@ -31,9 +31,9 @@ const allowedInputs: Record<string, string[]> = {
   scaffold: ['sourceDir', 'packageName', 'version', 'maintainer', 'description', 'depends'],
   build: ['sourceDir', 'outputDir', 'allowNetwork'],
   lint: ['changesPath', 'pedantic', 'allowNetwork'],
-  autopkgtest: ['sourceDir', 'testName', 'runner'],
+  autopkgtest: ['sourceDir', 'testName', 'runner', 'virtServer'],
   diagnose: ['log', 'tool'],
-  validate: ['sourceDir', 'outputDir', 'basetgz', 'testName', 'pedantic', 'allowNetwork', 'installSmokeTest', 'runner'],
+  validate: ['sourceDir', 'outputDir', 'basetgz', 'testName', 'pedantic', 'allowNetwork', 'installSmokeTest', 'runner', 'virtServer'],
   install: ['debPath'],
   uninstall: ['packageName'],
   piuparts: ['debPath', 'basetgz']
@@ -389,6 +389,7 @@ details{margin-top:12px}#log{max-height:260px;overflow:auto;background:var(--vsc
 <label>Piuparts base tarball<input id="basetgz" placeholder="workspace/piuparts-base.tgz"></label>
 <label>Autopkgtest name<input id="testName" value="smoke"></label>
 <label>Test runner<select id="runner"><option value="direct">direct</option><option value="autopkgtest">autopkgtest</option></select></label>
+<label>Virt server<input id="virtServer" value="null"></label>
 <label>Failure log<textarea id="logInput" rows="3"></textarea></label>
 <label>Failure tool<select id="tool"><option value="build">build</option><option value="lint">lint</option><option value="install">install</option><option value="test">test</option></select></label>
 <label><input id="pedantic" type="checkbox" style="width:auto"> Pedantic lint</label>
@@ -421,7 +422,7 @@ const inputs=()=>({
 sourceDir:byId('sourceDir').value,outputDir:byId('outputDir').value,packageName:byId('packageName').value,
 version:byId('version').value,maintainer:byId('maintainer').value,description:byId('description').value,
 depends:byId('depends').value.split(',').map((entry)=>entry.trim()).filter(Boolean),changesPath:byId('changesPath').value,
-debPath:byId('debPath').value,basetgz:byId('basetgz').value,testName:byId('testName').value||'smoke',runner:byId('runner').value,
+debPath:byId('debPath').value,basetgz:byId('basetgz').value,testName:byId('testName').value||'smoke',runner:byId('runner').value,virtServer:byId('virtServer').value||'null',
 pedantic:byId('pedantic').checked,allowNetwork:byId('allowNetwork').checked,installSmokeTest:byId('installSmokeTest').checked,
 log:byId('logInput').value,tool:byId('tool').value
 });

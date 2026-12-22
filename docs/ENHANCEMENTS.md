@@ -28,7 +28,8 @@
 
 - Existing packages with `debian/compat` continue to work. New scaffolds use `debhelper-compat (= 13)` and do not create `debian/compat`.
 - Move to compat 14 only after the target Ubuntu toolchain supports it and the package-specific [debhelper upgrade checklist](https://manpages.debian.org/testing/debhelper/debhelper-compat-upgrade-checklist.7.en.html) has been reviewed.
-- `run_autopkgtest` and `validate_package` accept `runner: "direct" | "autopkgtest"`. The default is `direct`; the real runner can require privileges and should be used with as-installed tests.
+- `run_autopkgtest` and `validate_package` accept `runner: "direct" | "autopkgtest"` and `virtServer`. The default runner is `direct`, and the default virt server is `null`; the real runner can require privileges and should be used with as-installed tests.
+- The MCP stdio server is the primary tool interface. The VS Code extension is optional and can be omitted when another MCP client is used.
 - Progress consumers should expect strictly increasing percentages. Duplicate dpkg/APT events are intentionally coalesced.
 - `audit_log` is an in-memory, bounded metadata view. It does not contain tool arguments, tokens, environment variables, or log bodies.
 - VSIX packaging is intentionally deferred rather than adding a vulnerable packaging toolchain. The extension and server remain buildable with the existing npm scripts.

@@ -1,6 +1,6 @@
 # Ubuntu Deb Builder
 
-Ubuntu Deb Builder is a TypeScript MCP server and VS Code extension for scaffolding, building, linting, validating, installing, and purging Ubuntu `.deb` packages. The MCP stdio interface is portable to other IDEs that support function calling or MCP.
+Ubuntu Deb Builder’s primary interface is a TypeScript MCP tool server for scaffolding, building, linting, validating, installing, and purging Ubuntu `.deb` packages. The stdio server can be used directly by any MCP-compatible client. The VS Code extension is an optional convenience client with a progress panel and confirmation dialogs.
 
 ## Prerequisites
 
@@ -106,7 +106,7 @@ Every tool has a JSON input schema and output schema in `src/shared/schemas.ts`.
 - APT `pmstatus:<pkg>:<percent>:<action>` lines are parsed from stderr. dpkg progress output is a fallback on both stdout and stderr. Progress percentages strictly increase and finish at 100.
 - Builds request reproducible output, derive `SOURCE_DATE_EPOCH` from the changelog, and return SHA-256 hashes for produced artifacts.
 - Child processes receive a filtered environment that excludes credential-like keys. `audit_log` exposes bounded execution metadata without arguments or secrets.
-- `run_autopkgtest` and `validate_package` accept `runner: "direct" | "autopkgtest"`; direct execution remains the default.
+- `run_autopkgtest` and `validate_package` accept `runner: "direct" | "autopkgtest"`; direct execution remains the default. The real runner also accepts `virtServer`, defaulting to `null`.
 
 The validation gates are static inspection, build artifact production, lintian, piuparts, autopkgtest, and an optional confirmed install/purge smoke test. Lintian runs after the build because it consumes the generated `.changes` file.
 
