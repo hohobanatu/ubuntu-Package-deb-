@@ -2,6 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { failure, toErrorContract } from '../shared/errors.js';
 import type { CommandResult, ErrorContract, GateResult, ProgressEvent, ToolContext } from '../shared/types.js';
+import type { AuditLog } from './audit.js';
 import { diagnoseFailure } from './diagnostics.js';
 import { inspectDebianSource, requireValidDebianSource } from './debian.js';
 import { elevationCommand, ElevationManager, type ElevationOperation } from './elevation.js';
@@ -13,11 +14,13 @@ import {
   parsePiupartsResult,
   stageForAction
 } from './parsers.js';
+import { artifactHashes, sourceDateEpochFromChangelog } from './integrity.js';
 import { assertFile, ensureDirectory, latestFileWithExtension, resolveWorkspacePath } from './paths.js';
 import { commandExcerpt, commandWithNetworkIsolation, runCommand } from './process.js';
 
 export interface ToolServices {
   elevation: ElevationManager;
+  audit?: AuditLog;
 }
 
 export interface ScaffoldInput {
@@ -54,6 +57,7 @@ export interface UninstallInput {
 export interface AutopkgtestInput {
   sourceDir: string;
   testName: string;
+  runner?: 'direct' | 'autopkgtest';
 }
 
 export interface PiupartsInput {
@@ -80,6 +84,7 @@ export interface ValidationInput {
   uninstallConfirmToken?: string;
   allowNetwork?: boolean;
   installSmokeTest?: boolean;
+  runner?: 'direct' | 'autopkgtest';
 }
 
 const packageNamePattern = /^[a-z0-9][a-z0-9+.-]+$/;
@@ -175,14 +180,13 @@ export async function scaffoldDebianPackage(input: ScaffoldInput, context: ToolC
   }
 
   const depends = [...input.depends, '${misc:Depends}'].join(', ');
-  const control = `Source: ${input.packageName}\nSection: misc\nPriority: optional\nMaintainer: ${input.maintainer}\nBuild-Depends: debhelper (>= 13)\nStandards-Version: 4.6.2\n\nPackage: ${input.packageName}\nArchitecture: any\nDepends: ${depends}\nDescription: ${controlDescription(input.description)}\n`;
+  const control = `Source: ${input.packageName}\nSection: misc\nPriority: optional\nMaintainer: ${input.maintainer}\nBuild-Depends: debhelper-compat (= 13)\nStandards-Version: 4.6.2\n\nPackage: ${input.packageName}\nArchitecture: any\nDepends: ${depends}\nDescription: ${controlDescription(input.description)}\n`;
   const changelog = `${input.packageName} (${input.version}) unstable; urgency=medium\n\n  * Initial release.\n\n -- ${input.maintainer}  ${changelogDate()}\n`;
   const rules = '#!/usr/bin/make -f\n%:\n\tdh $@\n';
   const expectedFiles = [
     'debian/control',
     'debian/changelog',
     'debian/rules',
-    'debian/compat',
     'debian/copyright',
     'debian/source/format',
     'debian/tests/control',
@@ -192,7 +196,6 @@ export async function scaffoldDebianPackage(input: ScaffoldInput, context: ToolC
   await writeIfMissing(controlPath, control);
   await writeIfMissing(path.join(debianDir, 'changelog'), changelog);
   await writeIfMissing(path.join(debianDir, 'rules'), rules, 0o755);
-  await writeIfMissing(path.join(debianDir, 'compat'), '13\n');
   await writeIfMissing(path.join(debianDir, 'copyright'), copyrightText(input.packageName, input.maintainer));
   await writeIfMissing(path.join(debianDir, 'source', 'format'), '3.0 (native)\n');
   await writeIfMissing(
@@ -220,9 +223,16 @@ export async function buildDeb(input: BuildInput, context: ToolContext): Promise
   const staticInspection = await requireValidDebianSource(sourceDir);
   const allowNetwork = input.allowNetwork ?? context.allowNetwork;
   const isolated = await commandWithNetworkIsolation('dpkg-buildpackage', ['-us', '-uc', '-b'], allowNetwork, sourceDir);
+  const sourceDateEpoch = await sourceDateEpochFromChangelog(sourceDir);
+  const existingBuildOptions = process.env.DEB_BUILD_OPTIONS?.split(/\s+/).filter(Boolean) ?? [];
+  const buildEnvironment = {
+    ...isolated.env,
+    ...(sourceDateEpoch ? { SOURCE_DATE_EPOCH: sourceDateEpoch } : {}),
+    DEB_BUILD_OPTIONS: [...new Set([...existingBuildOptions, 'reproducible'])].join(' ')
+  };
   const result = await runCommand(isolated.command, isolated.args, {
     cwd: sourceDir,
-    env: isolated.env,
+    env: buildEnvironment,
     timeoutMs: 10 * 60 * 1000,
     signal: context.signal
   });
@@ -239,7 +249,7 @@ export async function buildDeb(input: BuildInput, context: ToolContext): Promise
   const parentDir = path.dirname(sourceDir);
   let debPath = (await latestFileWithExtension(parentDir, '.deb')) ?? (await latestFileWithExtension(outputDir, '.deb'));
   let changesPath = (await latestFileWithExtension(parentDir, '.changes')) ?? (await latestFileWithExtension(outputDir, '.changes'));
-  const buildinfoPath = (await latestFileWithExtension(parentDir, '.buildinfo')) ?? (await latestFileWithExtension(outputDir, '.buildinfo'));
+  let buildinfoPath = (await latestFileWithExtension(parentDir, '.buildinfo')) ?? (await latestFileWithExtension(outputDir, '.buildinfo'));
   if (!debPath || !changesPath) {
     throw failure('Build completed but no .deb or .changes file was produced.', {
       logExcerpt: log,
@@ -261,11 +271,13 @@ export async function buildDeb(input: BuildInput, context: ToolContext): Promise
       if (path.resolve(targetBuildinfo) !== path.resolve(buildinfoPath)) {
         await fs.copyFile(buildinfoPath, targetBuildinfo);
       }
+      buildinfoPath = targetBuildinfo;
     }
     debPath = targetDeb;
     changesPath = targetChanges;
   }
-  return { debPath, changesPath, buildinfoPath, buildLog: log, staticInspection };
+  const sha256 = await artifactHashes({ deb: debPath, changes: changesPath, buildinfo: buildinfoPath });
+  return { debPath, changesPath, buildinfoPath, sha256, sourceDateEpoch, buildLog: log, staticInspection };
 }
 
 export async function lintDeb(input: LintInput, context: ToolContext): Promise<Record<string, unknown>> {
@@ -274,6 +286,10 @@ export async function lintDeb(input: LintInput, context: ToolContext): Promise<R
   const args = ['--info', '--display-info'];
   if (input.pedantic) {
     args.push('--pedantic');
+  }
+  const changesContent = await fs.readFile(changesPath, 'utf8');
+  if (/^Distribution:\s*unstable\s*$/m.test(changesContent)) {
+    args.push('--profile', 'debian');
   }
   args.push(changesPath);
   const isolated = await commandWithNetworkIsolation('lintian', args, input.allowNetwork ?? context.allowNetwork, context.workspaceRoot);
@@ -318,7 +334,8 @@ async function packageNameFromDeb(debPath: string): Promise<string> {
 
 function aptProgressHandler(
   packageName: string,
-  schedule: (event: ProgressEvent) => void
+  schedule: (event: ProgressEvent) => void,
+  finalStage = 'Installed'
 ): (line: string) => void {
   return (line: string) => {
     const parsed = parsePmstatus(line);
@@ -326,9 +343,10 @@ function aptProgressHandler(
       return;
     }
     const stage = stageForAction(parsed.action);
+    const percent = stage.percent > 0 ? stage.percent : parsed.percent;
     schedule({
-      percent: stage.percent > 0 ? stage.percent : parsed.percent,
-      stage: stage.stage,
+      percent,
+      stage: percent === 100 ? finalStage : stage.stage,
       message: `${parsed.packageName}: ${parsed.action}`,
       packageName: parsed.packageName || packageName,
       source: 'apt'
@@ -411,7 +429,7 @@ export async function uninstallDeb(input: UninstallInput, context: ToolContext, 
     progressChain = progressChain.then(() => collector.push(event));
   };
   await collector.push({ percent: 0, stage: 'Preparing', message: `Starting removal of ${input.packageName}`, packageName: input.packageName, source: 'system' });
-  const aptHandler = aptProgressHandler(input.packageName, schedule);
+  const aptHandler = aptProgressHandler(input.packageName, schedule, 'Removed');
   const dpkgHandler = dpkgProgressHandler(schedule);
   const progressHandler = (line: string): void => {
     aptHandler(line);
@@ -480,6 +498,19 @@ function autopkgtestResult(results: CommandResult[], testName: string): Record<s
 export async function runAutopkgtest(input: AutopkgtestInput, context: ToolContext): Promise<Record<string, unknown>> {
   const sourceDir = resolveWorkspacePath(context.workspaceRoot, input.sourceDir);
   await ensureDirectory(sourceDir);
+  if (input.runner === 'autopkgtest') {
+    const args = ['--no-built-binaries'];
+    if (input.testName !== 'all') {
+      args.push('--test-name', input.testName);
+    }
+    args.push(sourceDir);
+    const result = await runCommand('autopkgtest', args, {
+      cwd: sourceDir,
+      timeoutMs: 15 * 60 * 1000,
+      signal: context.signal
+    });
+    return autopkgtestResult([result], input.testName);
+  }
   if (input.testName !== 'all') {
     const scriptPath = resolveWorkspacePath(sourceDir, `debian/tests/${input.testName}`);
     await assertFile(scriptPath, 'autopkgtest script');
@@ -520,7 +551,7 @@ export async function piupartsValidate(input: PiupartsInput, context: ToolContex
     basetgz,
     workspaceRoot: context.workspaceRoot
   });
-  const result = await runCommand('sudo', ['-n', 'piuparts', '--log-level', 'info', '--basetgz', basetgz, debPath], {
+  const result = await runCommand('sudo', ['-n', 'piuparts', '--log-level', 'info', '--keep-sources-list', '--basetgz', basetgz, debPath], {
     cwd: context.workspaceRoot,
     timeoutMs: 15 * 60 * 1000,
     signal: context.signal
@@ -642,7 +673,7 @@ export async function validatePackage(input: ValidationInput, context: ToolConte
 
   let autopkgtest: Record<string, unknown>;
   try {
-    autopkgtest = await runAutopkgtest({ sourceDir, testName: input.testName }, context);
+    autopkgtest = await runAutopkgtest({ sourceDir, testName: input.testName, runner: input.runner }, context);
   } catch (error) {
     gates.push({ gate: 'autopkgtest', passed: false, diagnosis: toErrorContract(error) });
     return { ready: false, gates, debPath: build.debPath, changesPath: build.changesPath };

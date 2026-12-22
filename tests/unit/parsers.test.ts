@@ -31,12 +31,13 @@ describe('APT and dpkg progress parsing', () => {
     expect(parseDpkgProgress('Setting up hello (1.0) ...')).toMatchObject({ percent: 80 });
   });
 
-  it('keeps collected percentages monotonic', async () => {
+  it('keeps collected percentages strictly increasing', async () => {
     const collector = createProgressCollector();
     await collector.push({ percent: 40, stage: 'Unpacking', message: 'one', source: 'apt' });
     await collector.push({ percent: 20, stage: 'Preparing', message: 'two', source: 'apt' });
+    await collector.push({ percent: 40, stage: 'Unpacking', message: 'duplicate', source: 'dpkg' });
     await collector.push({ percent: 100, stage: 'Installed', message: 'three', source: 'system' });
-    expect(collector.events.map((event) => event.percent)).toEqual([40, 40, 100]);
+    expect(collector.events.map((event) => event.percent)).toEqual([40, 100]);
   });
 });
 

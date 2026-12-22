@@ -2,7 +2,7 @@
   "name": "ubuntu-deb-builder",
   "displayName": "Ubuntu Deb Builder",
   "description": "MCP tools and VS Code UI for building, validating, installing, and removing Ubuntu .deb packages.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "publisher": "ubuntu-deb-builder",
@@ -71,14 +71,14 @@
     "test:all": "vitest run tests && npm run test:mcp"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.17.5",
-    "ajv": "^8.17.1"
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "ajv": "^8.20.0"
   },
   "devDependencies": {
-    "@types/node": "^22.10.2",
+    "@types/node": "^22.20.8",
     "@types/vscode": "^1.95.0",
-    "esbuild": "^0.24.2",
-    "typescript": "^5.7.2",
-    "vitest": "^2.1.8"
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   }
 }

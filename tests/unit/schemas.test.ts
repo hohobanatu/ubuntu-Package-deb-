@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Ajv } from 'ajv';
-import { coreToolNames, errorContractJsonSchema, toolDefinitions } from '../../src/shared/schemas.js';
+import { errorContractJsonSchema, toolDefinitions } from '../../src/shared/schemas.js';
 
 const ajv = new Ajv({ allErrors: true, strict: false });
 
@@ -25,6 +25,7 @@ const validInputs: Record<string, Record<string, unknown>> = {
   },
   diagnose_failure: { log: 'failure', tool: 'build' },
   request_elevation: { operation: 'install', target: 'dist/hello.deb' },
+  audit_log: { limit: 10 },
   validate_package: {
     sourceDir: 'pkg',
     outputDir: 'dist',
@@ -34,15 +35,17 @@ const validInputs: Record<string, Record<string, unknown>> = {
 };
 
 describe('tool JSON schemas', () => {
-  it.each(coreToolNames)('exposes %s with valid input and output schemas', (name) => {
+  it.each(Object.keys(validInputs))('exposes %s with valid input and output schemas', (name) => {
     const definition = toolDefinitions.find((entry) => entry.name === name);
     expect(definition).toBeDefined();
     const validate = ajv.compile(definition!.inputSchema);
     expect(validate(validInputs[name])).toBe(true);
-    const required = definition!.inputSchema.required as string[];
-    const invalid = { ...validInputs[name] };
-    delete invalid[required[0]];
-    expect(validate(invalid)).toBe(false);
+    const required = (definition!.inputSchema.required as string[] | undefined) ?? [];
+    if (required.length > 0) {
+      const invalid = { ...validInputs[name] };
+      delete invalid[required[0]];
+      expect(validate(invalid)).toBe(false);
+    }
     expect(() => ajv.compile(definition!.outputSchema)).not.toThrow();
   });
 

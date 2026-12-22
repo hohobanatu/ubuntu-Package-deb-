@@ -80,6 +80,7 @@ Two orchestration helpers are also exposed:
 
 - `request_elevation` issues a single-use, five-minute token bound to the operation, target, workspace, and piuparts base tarball when applicable.
 - `validate_package` runs the ordered validation gates and stops with a structured diagnosis on failure.
+- `audit_log` returns bounded execution metadata without arguments, tokens, environment variables, or log contents.
 
 Every tool has a JSON input schema and output schema in `src/shared/schemas.ts`. Failures use this contract:
 
@@ -102,9 +103,14 @@ Every tool has a JSON input schema and output schema in `src/shared/schemas.ts`.
 - Environment variables, sudo passwords, and GPG passphrases are never included in tool output or logs.
 - Build and lint run without root. Piuparts, install, and uninstall require explicit elevation.
 - The validation pipeline stops at the first failed gate. A package is never marked `ready` until all required gates pass.
-- APT `pmstatus:<pkg>:<percent>:<action>` lines are parsed from stderr. dpkg progress output is a fallback on both stdout and stderr. Progress percentages are monotonic and finish at 100.
+- APT `pmstatus:<pkg>:<percent>:<action>` lines are parsed from stderr. dpkg progress output is a fallback on both stdout and stderr. Progress percentages strictly increase and finish at 100.
+- Builds request reproducible output, derive `SOURCE_DATE_EPOCH` from the changelog, and return SHA-256 hashes for produced artifacts.
+- Child processes receive a filtered environment that excludes credential-like keys. `audit_log` exposes bounded execution metadata without arguments or secrets.
+- `run_autopkgtest` and `validate_package` accept `runner: "direct" | "autopkgtest"`; direct execution remains the default.
 
 The validation gates are static inspection, build artifact production, lintian, piuparts, autopkgtest, and an optional confirmed install/purge smoke test. Lintian runs after the build because it consumes the generated `.changes` file.
+
+See [the enhancement audit and upgrade roadmap](docs/ENHANCEMENTS.md) for prioritized improvements, compatibility notes, and references.
 
 ## Hello world walkthrough
 
@@ -177,6 +183,7 @@ piuparts_validate({
 ## Tests
 
 ```bash
+npm audit
 npm test
 npm run test:mcp
 npm run test:integration

@@ -3,6 +3,13 @@ import { failure } from '../shared/errors.js';
 import type { CommandResult } from '../shared/types.js';
 
 const outputLimit = 250000;
+const sensitiveEnvironmentPattern = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_KEY|API_KEY|ACCESS_KEY|AUTH_SOCK)/i;
+
+export function safeEnvironment(environment: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(environment).filter(([key, value]) => value !== undefined && !sensitiveEnvironmentPattern.test(key))
+  ) as NodeJS.ProcessEnv;
+}
 
 export interface RunCommandOptions {
   cwd: string;
@@ -40,7 +47,7 @@ export function runCommand(
     try {
       child = spawn(command, args, {
         cwd: options.cwd,
-        env: { ...process.env, ...options.env },
+        env: safeEnvironment({ ...process.env, ...options.env }),
         stdio: ['ignore', 'pipe', 'pipe']
       });
     } catch (error) {

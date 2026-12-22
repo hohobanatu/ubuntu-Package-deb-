@@ -86,5 +86,5 @@ export function elevationCommand(operation: ElevationOperation, target: string, 
   if (operation === 'uninstall') {
     return `sudo -n apt-get purge -y ${target}`;
   }
-  return `sudo -n piuparts --log-level info --basetgz ${basetgz ?? '<basetgz>'} ${target}`;
+  return `sudo -n piuparts --log-level info --keep-sources-list --basetgz ${basetgz ?? '<basetgz>'} ${target}`;
 }

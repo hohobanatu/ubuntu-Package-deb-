@@ -52,13 +52,15 @@ export function createProgressCollector(
   emit: ((event: ProgressEvent) => Promise<void> | void) | undefined
 ): { events: ProgressEvent[]; push: (event: ProgressEvent) => Promise<void> } {
   const events: ProgressEvent[] = [];
-  let lastPercent = 0;
+  let lastPercent = -1;
   const push = async (event: ProgressEvent): Promise<void> => {
-    const normalized: ProgressEvent = {
-      ...event,
-      percent: Math.max(lastPercent, Math.min(100, Math.round(event.percent)))
-    };
-    lastPercent = normalized.percent;
+    const requested = Number.isFinite(event.percent) ? Math.round(event.percent) : lastPercent + 1;
+    const percent = Math.max(0, Math.min(100, requested));
+    if (percent <= lastPercent) {
+      return;
+    }
+    const normalized: ProgressEvent = { ...event, percent };
+    lastPercent = percent;
     events.push(normalized);
     await emit?.(normalized);
   };

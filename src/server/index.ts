@@ -7,7 +7,9 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { failure, toolFailure, toolSuccess } from '../shared/errors.js';
 import { toolDefinitionByName, toolDefinitions } from '../shared/schemas.js';
 import type { ProgressEvent, ToolContext } from '../shared/types.js';
+import { AuditLog } from './audit.js';
 import { ElevationManager } from './elevation.js';
+import { OperationLimiter } from './limiter.js';
 import {
   buildDeb,
   executeDiagnoseFailure,
@@ -24,6 +26,7 @@ import {
 
 const ajv = new Ajv({ allErrors: true, strict: false });
 const validators = new Map<string, ReturnType<Ajv['compile']>>();
+const privilegedTools = new Set(['install_deb', 'uninstall_deb', 'piuparts_validate', 'validate_package']);
 
 function validatorFor(name: string) {
   const existing = validators.get(name);
@@ -50,11 +53,14 @@ function allowNetwork(): boolean {
   return process.env.UBUNTU_DEB_ALLOW_NETWORK === '1' || process.env.UBUNTU_DEB_ALLOW_NETWORK === 'true';
 }
 
-export function createMcpServer(services: ToolServices = { elevation: new ElevationManager() }): Server {
+export function createMcpServer(
+  services: ToolServices = { elevation: new ElevationManager(), audit: new AuditLog() }
+): Server {
   const server = new Server(
-    { name: 'ubuntu-deb-builder', version: '0.1.0' },
+    { name: 'ubuntu-deb-builder', version: '0.2.0' },
     { capabilities: { tools: {} } }
   );
+  const limiter = new OperationLimiter();
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: toolDefinitions.map((definition) => ({
@@ -106,45 +112,51 @@ export function createMcpServer(services: ToolServices = { elevation: new Elevat
       }
     };
     const input = args as Record<string, unknown>;
+    const startedAt = Date.now();
 
     try {
-      let output: Record<string, unknown>;
-      switch (name) {
-        case 'scaffold_debian_package':
-          output = await scaffoldDebianPackage(input as never, context);
-          break;
-        case 'build_deb':
-          output = await buildDeb(input as never, context);
-          break;
-        case 'lint_deb':
-          output = await lintDeb(input as never, context);
-          break;
-        case 'install_deb':
-          output = await installDeb(input as never, context, services);
-          break;
-        case 'uninstall_deb':
-          output = await uninstallDeb(input as never, context, services);
-          break;
-        case 'run_autopkgtest':
-          output = await runAutopkgtest(input as never, context);
-          break;
-        case 'piuparts_validate':
-          output = await piupartsValidate(input as never, context, services);
-          break;
-        case 'diagnose_failure':
-          output = await executeDiagnoseFailure(String(input.log), input.tool as 'build' | 'lint' | 'install' | 'test');
-          break;
-        case 'request_elevation':
-          output = await requestElevation(input as never, context, services);
-          break;
-        case 'validate_package':
-          output = await validatePackage(input as never, context, services);
-          break;
-        default:
-          throw failure(`Unsupported tool: ${name}`);
-      }
+      const output = await limiter.run(privilegedTools.has(name), async () => {
+        switch (name) {
+          case 'scaffold_debian_package':
+            return scaffoldDebianPackage(input as never, context);
+          case 'build_deb':
+            return buildDeb(input as never, context);
+          case 'lint_deb':
+            return lintDeb(input as never, context);
+          case 'install_deb':
+            return installDeb(input as never, context, services);
+          case 'uninstall_deb':
+            return uninstallDeb(input as never, context, services);
+          case 'run_autopkgtest':
+            return runAutopkgtest(input as never, context);
+          case 'piuparts_validate':
+            return piupartsValidate(input as never, context, services);
+          case 'diagnose_failure':
+            return executeDiagnoseFailure(String(input.log), input.tool as 'build' | 'lint' | 'install' | 'test');
+          case 'request_elevation':
+            return requestElevation(input as never, context, services);
+          case 'validate_package':
+            return validatePackage(input as never, context, services);
+          case 'audit_log': {
+            const events = services.audit?.list(typeof input.limit === 'number' ? input.limit : 50) ?? [];
+            return { events, count: events.length };
+          }
+          default:
+            throw failure(`Unsupported tool: ${name}`);
+        }
+      });
+      services.audit?.record({
+        tool: name,
+        status: extra.signal.aborted ? 'cancelled' : 'success',
+        durationMs: Date.now() - startedAt
+      });
       return toolSuccess(output);
     } catch (error) {
+      services.audit?.record({
+        tool: name,
+        status: extra.signal.aborted ? 'cancelled' : 'error',
+        durationMs: Date.now() - startedAt
+      });
       return toolFailure(error);
     }
   });

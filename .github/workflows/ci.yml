@@ -16,17 +16,19 @@ jobs:
           - os: ubuntu-24.04
             release: noble
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
-          cache: npm
+          node-version: 24
+          package-manager-cache: true
       - name: Install Ubuntu packaging tools
         run: |
           sudo apt-get update
           sudo apt-get install -y dh-make devscripts debhelper lintian piuparts autopkgtest debootstrap build-essential
       - name: Install dependencies
         run: npm ci
+      - name: Dependency audit
+        run: npm audit
       - name: Typecheck and build
         run: |
           npm run typecheck
@@ -39,10 +41,18 @@ jobs:
         run: |
           sudo rm -rf /tmp/piuparts-root
           sudo debootstrap --variant=minbase "${{ matrix.release }}" /tmp/piuparts-root
+          cat > /tmp/piuparts-sources.list <<EOF
+          deb http://archive.ubuntu.com/ubuntu ${{ matrix.release }} main restricted universe multiverse
+          deb http://archive.ubuntu.com/ubuntu ${{ matrix.release }}-updates main restricted universe multiverse
+          deb http://security.ubuntu.com/ubuntu ${{ matrix.release }}-security main restricted universe multiverse
+          EOF
+          sudo cp /tmp/piuparts-sources.list /tmp/piuparts-root/etc/apt/sources.list
+          sudo rm -rf /tmp/piuparts-root/etc/apt/sources.list.d
+          sudo rm -f /tmp/piuparts-root/etc/apt/apt-mirrors.txt
           sudo tar -C /tmp/piuparts-root -czf /tmp/piuparts-base.tgz .
           sudo chmod 644 /tmp/piuparts-base.tgz
       - name: Integration tests
-        run: npm run test:integration
+        run: npm run test:integration -- --reporter=verbose
         env:
           RUN_DEBIAN_INTEGRATION: 1
           RUN_ROOT_INTEGRATION: 1

@@ -126,7 +126,9 @@ export const toolDefinitions: ToolDefinition[] = [
         debPath: { type: 'string' },
         changesPath: { type: 'string' },
         buildLog: { type: 'string' },
-        staticInspection: { type: 'object' }
+        staticInspection: { type: 'object' },
+        sha256: { type: 'object', additionalProperties: { type: 'string' } },
+        sourceDateEpoch: { type: 'string' }
       },
       additionalProperties: true
     })
@@ -211,7 +213,8 @@ export const toolDefinitions: ToolDefinition[] = [
       required: ['sourceDir', 'testName'],
       properties: {
         sourceDir: pathProperty,
-        testName: { type: 'string', minLength: 1 }
+        testName: { type: 'string', minLength: 1 },
+        runner: { type: 'string', enum: ['direct', 'autopkgtest'], default: 'direct' }
       },
       additionalProperties: false
     },
@@ -274,6 +277,39 @@ export const toolDefinitions: ToolDefinition[] = [
     })
   },
   {
+    name: 'audit_log',
+    description: 'Return recent tool execution metadata without arguments, tokens, environment variables, or log contents.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', minimum: 0, maximum: 200, default: 50 }
+      },
+      additionalProperties: false
+    },
+    outputSchema: withErrorContract({
+      type: 'object',
+      required: ['events', 'count'],
+      properties: {
+        events: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['timestamp', 'tool', 'status', 'durationMs'],
+            properties: {
+              timestamp: { type: 'string' },
+              tool: { type: 'string' },
+              status: { type: 'string', enum: ['success', 'error', 'cancelled'] },
+              durationMs: { type: 'number', minimum: 0 }
+            },
+            additionalProperties: false
+          }
+        },
+        count: { type: 'number', minimum: 0 }
+      },
+      additionalProperties: true
+    })
+  },
+  {
     name: 'request_elevation',
     description: 'Issue a single-use confirmation token for a privileged operation; the IDE must show a modal.',
     inputSchema: {
@@ -316,7 +352,8 @@ export const toolDefinitions: ToolDefinition[] = [
         installConfirmToken: { type: 'string' },
         uninstallConfirmToken: { type: 'string' },
         allowNetwork: { type: 'boolean', default: false },
-        installSmokeTest: { type: 'boolean', default: false }
+        installSmokeTest: { type: 'boolean', default: false },
+        runner: { type: 'string', enum: ['direct', 'autopkgtest'], default: 'direct' }
       },
       additionalProperties: false
     },
