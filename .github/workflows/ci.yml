@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            release: jammy
+          - os: ubuntu-24.04
+            release: noble
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install Ubuntu packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dh-make devscripts debhelper lintian piuparts autopkgtest debootstrap build-essential
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck and build
+        run: |
+          npm run typecheck
+          npm run build
+      - name: Unit tests
+        run: npm test
+      - name: MCP stdio smoke test
+        run: npm run test:mcp
+      - name: Create piuparts base tarball
+        run: |
+          sudo rm -rf /tmp/piuparts-root
+          sudo debootstrap --variant=minbase "${{ matrix.release }}" /tmp/piuparts-root
+          sudo tar -C /tmp/piuparts-root -czf /tmp/piuparts-base.tgz .
+          sudo chmod 644 /tmp/piuparts-base.tgz
+      - name: Integration tests
+        run: npm run test:integration
+        env:
+          RUN_DEBIAN_INTEGRATION: 1
+          RUN_ROOT_INTEGRATION: 1
+          PIUPARTS_BASETGZ: /tmp/piuparts-base.tgz

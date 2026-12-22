@@ -1,0 +1,12 @@
+Source: hello-native
+Section: misc
+Priority: optional
+Maintainer: Example Maintainer <maintainer@example.com>
+Build-Depends: debhelper (>= 13)
+Standards-Version: 4.6.2
+
+Package: hello-native
+Architecture: all
+Depends: ${misc:Depends}
+Description: hello world native package
+ A minimal package used by the integration tests.

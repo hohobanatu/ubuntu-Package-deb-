@@ -1,0 +1,2 @@
+Test-Command: hello-smoke
+Features: test-name=hello-smoke

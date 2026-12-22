@@ -1,0 +1,84 @@
+{
+  "name": "ubuntu-deb-builder",
+  "displayName": "Ubuntu Deb Builder",
+  "description": "MCP tools and VS Code UI for building, validating, installing, and removing Ubuntu .deb packages.",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "publisher": "ubuntu-deb-builder",
+  "license": "MIT",
+  "main": "./dist/extension.js",
+  "bin": {
+    "ubuntu-deb-builder-mcp": "./dist/server/index.js"
+  },
+  "engines": {
+    "vscode": "^1.95.0",
+    "node": ">=20"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onView:ubuntuDebBuilder.progress",
+    "onCommand:ubuntuDebBuilder.open"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "ubuntuDebBuilder.open",
+        "title": "Ubuntu Deb Builder: Open Progress Panel"
+      }
+    ],
+    "views": {
+      "explorer": [
+        {
+          "id": "ubuntuDebBuilder.progress",
+          "name": "Deb Builder Progress",
+          "type": "webview"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Ubuntu Deb Builder",
+      "properties": {
+        "ubuntuDebBuilder.serverCommand": {
+          "type": "string",
+          "default": "node",
+          "description": "Node.js executable used to start the MCP server."
+        },
+        "ubuntuDebBuilder.workspaceRoot": {
+          "type": "string",
+          "default": "",
+          "description": "Optional workspace root override for package paths."
+        },
+        "ubuntuDebBuilder.allowNetwork": {
+          "type": "boolean",
+          "default": false,
+          "description": "Allow network access during builds and lint runs."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build:extension": "esbuild src/extension/index.ts --bundle --platform=node --external:vscode --outfile=dist/extension.js",
+    "build": "npm run clean && npm run build:server && npm run build:extension",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.extension.json --noEmit",
+    "test": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:mcp": "node scripts/smoke-mcp.mjs",
+    "test:all": "vitest run tests && npm run test:mcp"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.17.5",
+    "ajv": "^8.17.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/vscode": "^1.95.0",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

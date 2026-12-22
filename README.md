@@ -1,0 +1,201 @@
+# Ubuntu Deb Builder
+
+Ubuntu Deb Builder is a TypeScript MCP server and VS Code extension for scaffolding, building, linting, validating, installing, and purging Ubuntu `.deb` packages. The MCP stdio interface is portable to other IDEs that support function calling or MCP.
+
+## Prerequisites
+
+- Ubuntu 22.04 or 24.04
+- Node.js 20 or newer
+- `dh-make`, `debhelper`, `devscripts`, `lintian`, `piuparts`, and `autopkgtest`
+- `dpkg-dev`, `build-essential`, and `sudo` for privileged operations
+- `debootstrap` only when creating a piuparts base tarball
+
+Install the Ubuntu tools:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y dh-make devscripts debhelper lintian piuparts autopkgtest build-essential
+```
+
+## Install and build
+
+```bash
+npm ci
+npm run typecheck
+npm run build
+```
+
+The server entry point is `dist/server/index.js`. The VS Code extension entry point is `dist/extension.js`.
+
+### MCP configuration
+
+Use stdio transport with the workspace as the allowed root:
+
+```json
+{
+  "mcpServers": {
+    "ubuntu-deb-builder": {
+      "command": "node",
+      "args": ["/absolute/path/to/ubuntu-deb-builder/dist/server/index.js"],
+      "env": {
+        "UBUNTU_DEB_WORKSPACE": "/absolute/path/to/workspace",
+        "UBUNTU_DEB_ALLOW_NETWORK": "0"
+      }
+    }
+  }
+}
+```
+
+### VS Code development extension
+
+```bash
+npm run build
+code --extensionDevelopmentPath=/absolute/path/to/ubuntu-deb-builder
+```
+
+Open the **Deb Builder Progress** view in the Explorer. The view provides package forms, a simple task chat input, a progress bar, status line, severity-filtered log stream, cancel button, and rollback offer after a cancelled install.
+
+Optional settings:
+
+- `ubuntuDebBuilder.serverCommand`: Node.js executable, default `node`.
+- `ubuntuDebBuilder.workspaceRoot`: overrides the allowed workspace root.
+- `ubuntuDebBuilder.allowNetwork`: allows network access for build and lint operations.
+
+## Tools
+
+The eight core tools are:
+
+| Tool | Purpose |
+| --- | --- |
+| `scaffold_debian_package` | Create a minimal `debian/` tree, using `dh_make` when available and a deterministic fallback otherwise. |
+| `build_deb` | Inspect required metadata and run `dpkg-buildpackage -us -uc -b`. |
+| `lint_deb` | Run lintian and return parsed `E`, `W`, `I`, and `P` tags. |
+| `install_deb` | Install a local package with APT status-fd progress after confirmation. |
+| `uninstall_deb` | Purge a package after confirmation and verify that dpkg no longer reports it installed. |
+| `run_autopkgtest` | Execute a test directly and require exit code 0 with empty stderr. |
+| `piuparts_validate` | Run piuparts after confirmation and parse its result markers. |
+| `diagnose_failure` | Convert logs into `rootCause`, `suggestedFix`, and `nextActions`. |
+
+Two orchestration helpers are also exposed:
+
+- `request_elevation` issues a single-use, five-minute token bound to the operation, target, workspace, and piuparts base tarball when applicable.
+- `validate_package` runs the ordered validation gates and stops with a structured diagnosis on failure.
+
+Every tool has a JSON input schema and output schema in `src/shared/schemas.ts`. Failures use this contract:
+
+```json
+{
+  "error": "Build failed",
+  "log_excerpt": "last relevant log lines",
+  "suggested_fix": "Actionable correction",
+  "next_actions": ["First action", "Second action"]
+}
+```
+
+## Safety and validation
+
+- No tool runs `sudo` without a valid confirmation token. Commands use `sudo -n`, so a password prompt cannot hang the server.
+- The VS Code extension shows a modal containing the exact command before passing the token to the privileged tool.
+- Tokens expire, are single-use, and cannot be replayed for a different operation or target.
+- Paths must stay below the configured workspace root and cannot contain `..` segments.
+- Build and lint use a network namespace when available and otherwise a blackhole proxy environment. Use a disposable container or VM when strict network isolation is required.
+- Environment variables, sudo passwords, and GPG passphrases are never included in tool output or logs.
+- Build and lint run without root. Piuparts, install, and uninstall require explicit elevation.
+- The validation pipeline stops at the first failed gate. A package is never marked `ready` until all required gates pass.
+- APT `pmstatus:<pkg>:<percent>:<action>` lines are parsed from stderr. dpkg progress output is a fallback on both stdout and stderr. Progress percentages are monotonic and finish at 100.
+
+The validation gates are static inspection, build artifact production, lintian, piuparts, autopkgtest, and an optional confirmed install/purge smoke test. Lintian runs after the build because it consumes the generated `.changes` file.
+
+## Hello world walkthrough
+
+Copy the example into your workspace:
+
+```bash
+cp -R examples/hello-native /path/to/workspace/hello-native
+cd /path/to/workspace/hello-native
+```
+
+Scaffold a new package instead, if desired:
+
+```text
+scaffold_debian_package({
+  "sourceDir": "hello-new",
+  "packageName": "hello-new",
+  "version": "1.0",
+  "maintainer": "Example <example@example.com>",
+  "description": "Hello world package",
+  "depends": []
+})
+```
+
+Build and lint the included example:
+
+```text
+build_deb({"sourceDir": "hello-native", "outputDir": "dist"})
+lint_deb({"changesPath": "dist/hello-native_1.0.0_amd64.changes", "pedantic": false})
+run_autopkgtest({"sourceDir": "hello-native", "testName": "hello-smoke"})
+```
+
+Request elevation from the IDE, allow the displayed command, and install:
+
+```text
+request_elevation({"operation": "install", "target": "dist/hello-native_1.0.0_all.deb"})
+install_deb({"debPath": "dist/hello-native_1.0.0_all.deb", "confirmToken": "<token>"})
+```
+
+The progress panel reaches 100% with status **Installed**. Run `/usr/bin/hello.sh` to see `Hello from ubuntu-deb-builder`.
+
+Request a separate uninstall token and purge:
+
+```text
+request_elevation({"operation": "uninstall", "target": "hello-native"})
+uninstall_deb({"packageName": "hello-native", "confirmToken": "<token>"})
+```
+
+After removal, `dpkg -l | grep hello-native` returns nothing and `/usr/share/doc/hello-native` is absent.
+
+For piuparts, create a base tarball and request elevation with both paths:
+
+```bash
+sudo debootstrap --variant=minbase jammy /tmp/piuparts-root
+sudo tar -C /tmp/piuparts-root -czf /path/to/workspace/piuparts-base.tgz .
+```
+
+```text
+request_elevation({
+  "operation": "piuparts",
+  "target": "dist/hello-native_1.0.0_all.deb",
+  "basetgz": "piuparts-base.tgz"
+})
+piuparts_validate({
+  "debPath": "dist/hello-native_1.0.0_all.deb",
+  "basetgz": "piuparts-base.tgz",
+  "confirmToken": "<token>"
+})
+```
+
+## Tests
+
+```bash
+npm test
+npm run test:mcp
+npm run test:integration
+```
+
+Unit tests cover schemas, error contracts, path safety, token lifecycle, parsers, diagnostics, scaffolding, autopkgtest contracts, and mocked privileged progress.
+
+Integration tests build the example package and run lintian and autopkgtest. Set `RUN_DEBIAN_INTEGRATION=1` to enable them. Set `RUN_ROOT_INTEGRATION=1` for the real install/purge test and `PIUPARTS_BASETGZ=/path/to/base.tgz` for piuparts.
+
+The GitHub Actions workflow runs typechecking, build, unit tests, and integration tests on both Ubuntu 22.04 and Ubuntu 24.04. CI creates a release-appropriate piuparts base tarball with debootstrap.
+
+## Project layout
+
+```text
+src/shared/       JSON schemas, result contracts, and shared types
+src/server/       MCP server, tools, safety, parsers, and diagnostics
+src/extension/    VS Code client, confirmation flow, and progress webview
+examples/         Minimal native hello package
+tests/unit/       Deterministic unit and contract tests
+tests/integration/ Ubuntu package pipeline tests
+.github/workflows/ci.yml
+```

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+if command -v hello.sh >/dev/null 2>&1; then
+  output="$(hello.sh)"
+else
+  output="$(sh "$(dirname "$0")/../../hello.sh")"
+fi
+[ "$output" = "Hello from ubuntu-deb-builder" ]
