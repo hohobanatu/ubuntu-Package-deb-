@@ -57,7 +57,7 @@ describe.skipIf(!enabled)('Ubuntu package pipeline', () => {
   });
 
   it('passes lintian on the clean example', () => {
-    expect(lintResult.passed).toBe(true);
+    expect(lintResult.passed, JSON.stringify(lintResult)).toBe(true);
     expect(lintResult.tags).toEqual(expect.any(Array));
   });
 
@@ -74,7 +74,7 @@ describe.skipIf(!enabled)('Ubuntu package pipeline', () => {
     const debPath = String(built.debPath);
     const issued = services.elevation.request({ operation: 'piuparts', target: debPath, basetgz: base, workspaceRoot: workspace });
     const result = await piupartsValidate({ debPath, basetgz: base, confirmToken: issued.token }, context, services);
-    expect(result.passed).toBe(true);
+    expect(result.passed, JSON.stringify(result)).toBe(true);
   }, 120000);
 
   it.skipIf(process.env.RUN_ROOT_INTEGRATION !== '1')('installs with progress and purges cleanly', async () => {
